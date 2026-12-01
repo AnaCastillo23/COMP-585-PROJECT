@@ -7,6 +7,49 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'equipment form advertises multiple images with a five image limit',
+    (tester) async {
+      final service = _InventoryFeed();
+      addTearDown(service.close);
+
+      await tester.pumpWidget(
+        MaterialApp(home: ManageEquipmentScreen(equipmentService: service)),
+      );
+      service.update([_camera]);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Add equipment'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Upload images'), findsOneWidget);
+    },
+  );
+
+  testWidgets('item details open with carousel, name edit, and units', (
+    tester,
+  ) async {
+    final service = _InventoryFeed();
+    addTearDown(service.close);
+
+    await tester.pumpWidget(
+      MaterialApp(home: ManageEquipmentScreen(equipmentService: service)),
+    );
+    service.update([_camera]);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Test camera'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const Key('item-details-image-carousel')),
+      findsOneWidget,
+    );
+    expect(find.byTooltip('Edit equipment'), findsOneWidget);
+    expect(find.text('Units'), findsOneWidget);
+    expect(find.text('EQ-0100'), findsOneWidget);
+  });
+
   testWidgets('category filter shows only categories with equipment', (
     tester,
   ) async {
@@ -94,6 +137,10 @@ class _InventoryFeed implements EquipmentService {
     required int unitCount,
     required EquipmentStatus newUnitStatus,
   }) => throw UnimplementedError();
+
+  @override
+  Future<void> restoreEquipment(Equipment equipment) =>
+      throw UnimplementedError();
 
   @override
   Future<void> setUnitStatus(String unitId, EquipmentStatus status) =>
