@@ -392,7 +392,7 @@ class _ActivityListState extends State<_ActivityList> {
       .watchRecent();
 
   final _searchController = TextEditingController();
-  String _selectedType = 'All activity types';
+  String _selectedStatus = 'All statuses';
   String _selectedRange = 'Last 7 days';
   int _page = 0;
 
@@ -415,10 +415,11 @@ class _ActivityListState extends State<_ActivityList> {
       final matchesSearch =
           query.isEmpty ||
           '${e.title} ${e.detail}'.toLowerCase().contains(query);
-      final matchesType =
-          _selectedType == 'All activity types' || e.type == _selectedType;
+      final matchesStatus =
+          _selectedStatus == 'All statuses' ||
+          e.displayStatus == _selectedStatus;
       final matchesRange = cutoff == null || e.at.isAfter(cutoff);
-      return matchesSearch && matchesType && matchesRange;
+      return matchesSearch && matchesStatus && matchesRange;
     }).toList();
   }
 
@@ -441,7 +442,7 @@ class _ActivityListState extends State<_ActivityList> {
   void _clearFilters() {
     _updateFilter(() {
       _searchController.clear();
-      _selectedType = 'All activity types';
+      _selectedStatus = 'All statuses';
       _selectedRange = 'Last 7 days';
     });
   }
@@ -449,7 +450,7 @@ class _ActivityListState extends State<_ActivityList> {
   void _viewAllActivity() {
     _updateFilter(() {
       _searchController.clear();
-      _selectedType = 'All activity types';
+      _selectedStatus = 'All statuses';
       _selectedRange = 'All time';
     });
   }
@@ -483,10 +484,10 @@ class _ActivityListState extends State<_ActivityList> {
         const SizedBox(height: 10),
         _ActivityFilters(
           searchController: _searchController,
-          selectedType: _selectedType,
+          selectedStatus: _selectedStatus,
           selectedRange: _selectedRange,
           onSearchChanged: (_) => _updateFilter(() {}),
-          onTypeChanged: (v) => _updateFilter(() => _selectedType = v!),
+          onStatusChanged: (v) => _updateFilter(() => _selectedStatus = v!),
           onRangeChanged: (v) => _updateFilter(() => _selectedRange = v!),
           onClear: _clearFilters,
         ),
@@ -599,8 +600,9 @@ _ActivityEntry _toUi(ActivityEntry e) {
     'Maintenance' => Icons.build_outlined,
     _ => Icons.history,
   };
-  final (fg, bg) = switch (e.status) {
-    'Completed' => (const Color(0xFF247A4A), const Color(0xFFDDF3E5)),
+  final status = e.displayStatus;
+  final (fg, bg) = switch (status) {
+    'Returned' => (const Color(0xFF247A4A), const Color(0xFFDDF3E5)),
     'Pickup pending' => (const Color(0xFFB36B00), const Color(0xFFFFEBCB)),
     'Damaged' ||
     'Needs attention' => (AppColors.csunRed, const Color(0xFFFFE0E4)),
@@ -609,10 +611,9 @@ _ActivityEntry _toUi(ActivityEntry e) {
   };
 
   return _ActivityEntry(
-    title: e.title,
+    title: e.itemTitle,
     detail: e.detail,
-    type: e.type,
-    status: e.status,
+    status: status,
     timestamp: _timeAgo(e.at),
     icon: icon,
     statusColor: fg,
@@ -634,19 +635,19 @@ String _timeAgo(DateTime t) {
 class _ActivityFilters extends StatelessWidget {
   const _ActivityFilters({
     required this.searchController,
-    required this.selectedType,
+    required this.selectedStatus,
     required this.selectedRange,
     required this.onSearchChanged,
-    required this.onTypeChanged,
+    required this.onStatusChanged,
     required this.onRangeChanged,
     required this.onClear,
   });
 
   final TextEditingController searchController;
-  final String selectedType;
+  final String selectedStatus;
   final String selectedRange;
   final ValueChanged<String> onSearchChanged;
-  final ValueChanged<String?> onTypeChanged;
+  final ValueChanged<String?> onStatusChanged;
   final ValueChanged<String?> onRangeChanged;
   final VoidCallback onClear;
 
@@ -679,15 +680,16 @@ class _ActivityFilters extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: _ActivityDropdown(
-                value: selectedType,
+                value: selectedStatus,
                 items: const [
-                  'All activity types',
-                  'Return',
-                  'Reservation',
-                  'Maintenance',
-                  'Checkout',
+                  'All statuses',
+                  'Checked out',
+                  'Returned',
+                  'Pickup pending',
+                  'Damaged',
+                  'Needs attention',
                 ],
-                onChanged: onTypeChanged,
+                onChanged: onStatusChanged,
               ),
             ),
             const SizedBox(width: 12),
@@ -800,7 +802,6 @@ class _ActivityHeader extends StatelessWidget {
       child: Row(
         children: [
           Expanded(flex: 5, child: _HeaderLabel('ACTIVITY')),
-          Expanded(flex: 2, child: _HeaderLabel('TYPE')),
           Expanded(flex: 2, child: _HeaderLabel('STATUS')),
           Expanded(flex: 2, child: _HeaderLabel('TIMESTAMP')),
           SizedBox(width: 20),
@@ -843,17 +844,6 @@ class _ActivityWideRow extends StatelessWidget {
         child: Row(
           children: [
             Expanded(flex: 5, child: _ActivitySummary(activity: activity)),
-            Expanded(
-              flex: 2,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: _ActivityPill(
-                  label: activity.type,
-                  foreground: AppColors.muted,
-                  background: const Color(0xFFE9EDF2),
-                ),
-              ),
-            ),
             Expanded(
               flex: 2,
               child: Align(
@@ -910,12 +900,6 @@ class _ActivityCompactRow extends StatelessWidget {
           const SizedBox(height: 10),
           Row(
             children: [
-              _ActivityPill(
-                label: activity.type,
-                foreground: AppColors.muted,
-                background: const Color(0xFFE9EDF2),
-              ),
-              const SizedBox(width: 8),
               _ActivityPill(
                 label: activity.status,
                 foreground: activity.statusColor,
@@ -1017,7 +1001,6 @@ class _ActivityEntry {
   const _ActivityEntry({
     required this.title,
     required this.detail,
-    required this.type,
     required this.status,
     required this.timestamp,
     required this.icon,
@@ -1027,7 +1010,6 @@ class _ActivityEntry {
 
   final String title;
   final String detail;
-  final String type;
   final String status;
   final String timestamp;
   final IconData icon;

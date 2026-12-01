@@ -158,7 +158,7 @@ class LoanService {
         _db.collection('activity').doc(),
         ActivityService.record(
           type: 'Checkout',
-          title: '${item.name} ${unit.id} checked out',
+          title: '${item.name} ${unit.id}',
           detail:
               '${ActivityService.maskedStudent(student.studentId)}'
               ' • due ${ActivityService.shortDate(dueAt)}',
@@ -190,9 +190,9 @@ class LoanService {
         activity.doc('${loan.id}_1return'),
         ActivityService.record(
           type: 'Return',
-          title: '${loan.equipmentName} ${loan.unitId} returned',
+          title: '${loan.equipmentName} ${loan.unitId}',
           detail: ActivityService.maskedStudent(loan.studentId),
-          status: 'Completed',
+          status: 'Returned',
           unitId: loan.unitId,
         ),
       );
@@ -205,7 +205,7 @@ class LoanService {
           activity.doc('${loan.id}_2maintenance'),
           ActivityService.record(
             type: 'Maintenance',
-            title: '${loan.equipmentName} ${loan.unitId} sent to maintenance',
+            title: '${loan.equipmentName} ${loan.unitId}',
             detail:
                 'Reported damaged on return • '
                 '${ActivityService.maskedStudent(loan.studentId)}',

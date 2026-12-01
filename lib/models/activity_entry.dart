@@ -2,7 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 /// One line in the staff dashboard's Recent activity table.
 /// type:   'Checkout' | 'Return' | 'Reservation' | 'Maintenance'
-/// status: 'Checked out' | 'Completed' | 'Pickup pending' | 'Needs attention'
+/// status: 'Checked out' | 'Returned' | 'Completed' | 'Pickup pending' | 'Needs attention'
 class ActivityEntry {
   const ActivityEntry({
     required this.id,
@@ -19,6 +19,19 @@ class ActivityEntry {
   final String detail;
   final String status;
   final DateTime at;
+
+  String get displayStatus => status == 'Completed' ? 'Returned' : status;
+
+  String get itemTitle {
+    final suffix = switch (type) {
+      'Checkout' => ' checked out',
+      'Return' => ' returned',
+      'Maintenance' => ' sent to maintenance',
+      _ => '',
+    };
+    if (suffix.isEmpty || !title.toLowerCase().endsWith(suffix)) return title;
+    return title.substring(0, title.length - suffix.length).trimRight();
+  }
 
   factory ActivityEntry.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
     final d = doc.data()!;
