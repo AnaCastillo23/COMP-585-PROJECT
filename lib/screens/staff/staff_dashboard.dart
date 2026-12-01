@@ -10,9 +10,14 @@ import '../../services/loan_service.dart';
 import 'equipment_form_dialog.dart';
 
 class StaffDashboardScreen extends StatelessWidget {
-  const StaffDashboardScreen({super.key, this.equipmentService});
+  const StaffDashboardScreen({
+    super.key,
+    this.equipmentService,
+    this.onOpenCheckouts,
+  });
 
   final EquipmentService? equipmentService;
+  final VoidCallback? onOpenCheckouts;
 
   @override
   Widget build(BuildContext context) {
@@ -35,7 +40,7 @@ class StaffDashboardScreen extends StatelessWidget {
           const SizedBox(height: 22),
           _StatsRow(service: service),
           const SizedBox(height: 28),
-          _QuickActions(service: service),
+          _QuickActions(service: service, onOpenCheckouts: onOpenCheckouts),
           const SizedBox(height: 28),
           const _ActivityList(),
         ],
@@ -173,9 +178,10 @@ class _StaffStat extends StatelessWidget {
 //_QuickActions widget builds the staff dashboard's quick actions section, which includes a featured action for scanning equipment and
 // four additional quick action tiles for finding students, viewing reservations, adding equipment, and reporting issues. The layout adapts to the available width, displaying the tiles in rows or columns as appropriate.
 class _QuickActions extends StatelessWidget {
-  const _QuickActions({required this.service});
+  const _QuickActions({required this.service, required this.onOpenCheckouts});
 
   final EquipmentService service;
+  final VoidCallback? onOpenCheckouts;
 
   @override
   Widget build(BuildContext context) {
@@ -191,10 +197,14 @@ class _QuickActions extends StatelessWidget {
         // each _QuickActionTile receives an icon, title, and description as parameters, which are used to build the tile's content.
         final isWide = constraints.maxWidth >= 620;
         final tiles = [
-          const _QuickActionTile(
+          _QuickActionTile(
             icon: Icons.person_search_outlined,
             title: 'Find student',
             description: 'Look up a student or their loans',
+            onTap: () => showDialog<void>(
+              context: context,
+              builder: (_) => _StudentLookupDialog(loans: LoanService()),
+            ),
           ),
           const _QuickActionTile(
             icon: Icons.event_outlined,
@@ -227,7 +237,7 @@ class _QuickActions extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-            const _FeaturedQuickAction(),
+            _FeaturedQuickAction(onTap: onOpenCheckouts),
             const SizedBox(height: 12),
             if (isWide)
               Row(
@@ -263,58 +273,66 @@ class _QuickActions extends StatelessWidget {
 // the scan equipment quick action tile is a featured action that is displayed at the top of the quick actions section of the staff dashboard.
 //It has a larger size than the other quick action tiles, and it includes an icon, title, and description.
 class _FeaturedQuickAction extends StatelessWidget {
-  const _FeaturedQuickAction();
+  const _FeaturedQuickAction({this.onTap});
+
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      constraints: const BoxConstraints(minHeight: 74),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.border),
+    return Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
+        side: const BorderSide(color: AppColors.border),
       ),
-      child: Row(
-        children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              color: AppColors.csunRed,
-              borderRadius: BorderRadius.circular(7),
-            ),
-            child: const Icon(
-              Icons.qr_code_scanner,
-              color: Colors.white,
-              size: 24,
-            ),
-          ),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Scan equipment',
-                  style: TextStyle(
-                    color: AppColors.ink,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          width: double.infinity,
+          constraints: const BoxConstraints(minHeight: 74),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: AppColors.csunRed,
+                  borderRadius: BorderRadius.circular(7),
                 ),
-                SizedBox(height: 4),
-                Text(
-                  'Start a checkout or return',
-                  style: TextStyle(color: AppColors.muted, fontSize: 13),
+                child: const Icon(
+                  Icons.qr_code_scanner,
+                  color: Colors.white,
+                  size: 24,
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Scan equipment',
+                      style: TextStyle(
+                        color: AppColors.ink,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    SizedBox(height: 4),
+                    Text(
+                      'Start a checkout or return',
+                      style: TextStyle(color: AppColors.muted, fontSize: 13),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right, color: AppColors.muted),
+            ],
           ),
-          const Icon(Icons.chevron_right, color: AppColors.muted),
-        ],
+        ),
       ),
     );
   }
@@ -374,6 +392,323 @@ class _QuickActionTile extends StatelessWidget {
     );
   }
 }
+
+class _StudentLookupDialog extends StatefulWidget {
+  const _StudentLookupDialog({required this.loans});
+
+  final LoanService loans;
+
+  @override
+  State<_StudentLookupDialog> createState() => _StudentLookupDialogState();
+}
+
+class _StudentLookupDialogState extends State<_StudentLookupDialog> {
+  final _idController = TextEditingController();
+
+  StudentInfo? _student;
+  Stream<List<Loan>>? _studentLoans;
+  String? _error;
+  bool _searching = false;
+
+  @override
+  void dispose() {
+    _idController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _findStudent() async {
+    final id = _idController.text.trim();
+    if (!RegExp(r'^[0-9]{9}$').hasMatch(id)) {
+      setState(() => _error = 'Enter a 9-digit student ID.');
+      return;
+    }
+
+    setState(() {
+      _searching = true;
+      _student = null;
+      _studentLoans = null;
+      _error = null;
+    });
+
+    try {
+      final student = await widget.loans.findStudent(id);
+      if (!mounted) return;
+      setState(() {
+        _student = student;
+        if (student == null) {
+          _error = 'No student found for that ID.';
+        } else {
+          _studentLoans = widget.loans.watchStudentLoans(student.uid);
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Student lookup failed: $error');
+    } finally {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final popupWidth = (MediaQuery.sizeOf(context).width - 32)
+        .clamp(0.0, 760.0)
+        .toDouble();
+
+    return AlertDialog(
+      title: const Text('Find student'),
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      constraints: BoxConstraints.tightFor(width: popupWidth),
+      content: SizedBox(
+        width: popupWidth - 48,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.7,
+          ),
+          child: SingleChildScrollView(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _idController,
+                          keyboardType: TextInputType.number,
+                          maxLength: 9,
+                          enabled: !_searching,
+                          onSubmitted: (_) => _findStudent(),
+                          onChanged: (_) {
+                            setState(() {
+                              _student = null;
+                              _studentLoans = null;
+                              _error = null;
+                            });
+                          },
+                          decoration: const InputDecoration(
+                            labelText: 'Student ID',
+                            hintText: '9-digit CSUN ID',
+                            counterText: '',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.csunRed,
+                        ),
+                        onPressed: _searching ? null : _findStudent,
+                        child: _searching
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Text('Find'),
+                      ),
+                    ],
+                  ),
+                  if (_error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _error!,
+                      style: const TextStyle(color: AppColors.csunRed),
+                    ),
+                  ],
+                  if (_student case final student?) ...[
+                    const SizedBox(height: 16),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF7F8FA),
+                        border: Border.all(color: AppColors.border),
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            student.name,
+                            style: const TextStyle(
+                              color: AppColors.ink,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Student ID: ${student.studentId}',
+                            style: const TextStyle(
+                              color: AppColors.muted,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Loans',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    StreamBuilder<List<Loan>>(
+                      stream: _studentLoans,
+                      builder: (context, snapshot) {
+                        if (snapshot.hasError) {
+                          return Text(
+                            'Could not load this student\'s loans.\n${snapshot.error}',
+                            style: const TextStyle(color: AppColors.csunRed),
+                          );
+                        }
+                        if (!snapshot.hasData) {
+                          return const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: Center(child: CircularProgressIndicator()),
+                          );
+                        }
+                        final checkedOutLoans = snapshot.data!
+                            .where((loan) => loan.isActive)
+                            .toList();
+                        final returnedLoans = snapshot.data!
+                            .where((loan) => !loan.isActive)
+                            .toList();
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Checked out',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 8),
+                            if (checkedOutLoans.isEmpty)
+                              const Text(
+                                'No items currently checked out.',
+                                style: TextStyle(color: AppColors.muted),
+                              )
+                            else
+                              for (final loan in checkedOutLoans) ...[
+                                _StudentLoanTile(loan: loan),
+                                const SizedBox(height: 8),
+                              ],
+                            const SizedBox(height: 12),
+                            Text(
+                              'Returned',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 8),
+                            if (returnedLoans.isEmpty)
+                              const Text(
+                                'No returned loans.',
+                                style: TextStyle(color: AppColors.muted),
+                              )
+                            else
+                              for (final loan in returnedLoans) ...[
+                                _StudentLoanTile(loan: loan),
+                                const SizedBox(height: 8),
+                              ],
+                          ],
+                        );
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    );
+  }
+}
+
+class _StudentLoanTile extends StatelessWidget {
+  const _StudentLoanTile({required this.loan});
+
+  final Loan loan;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = loan.isActive ? 'Checked out' : 'Returned';
+    final statusColor = loan.isActive
+        ? const Color(0xFF1377C9)
+        : const Color(0xFF247A4A);
+    final statusBackground = loan.isActive
+        ? const Color(0xFFDCEEFF)
+        : const Color(0xFFDDF3E5);
+    final statusDate = loan.isActive
+        ? 'Due ${_studentLoanDate(loan.dueAt)}'
+        : 'Returned ${_studentLoanDate(loan.returnedAt!)}';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            loan.equipmentName,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${loan.unitId} • Checked out ${_studentLoanDate(loan.checkedOutAt)}',
+            style: const TextStyle(color: AppColors.muted, fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: statusBackground,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  status,
+                  style: TextStyle(
+                    color: statusColor,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                statusDate,
+                style: const TextStyle(color: AppColors.muted, fontSize: 12),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _studentLoanDate(DateTime date) =>
+    '${date.month}/${date.day}/${date.year}';
 
 // ───────────────────────── Recent activity ─────────────────────────
 

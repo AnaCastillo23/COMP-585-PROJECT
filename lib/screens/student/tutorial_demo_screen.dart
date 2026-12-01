@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/mock_data.dart';
 import '../../services/reservation_service.dart';
 import 'equipment_catalog.dart';
 import 'my_rentals.dart';
@@ -197,6 +198,7 @@ class _TutorialDemoScreenState extends State<TutorialDemoScreen> {
     return switch (_tab) {
       0 => StudentDashboardScreen(
         studentUid: _studentUid,
+        loanStream: Stream.value(mockLoans),
         reservationService: _service,
         checkFirstLoginTutorial: false,
         onBrowseAll: () => _selectTab(1),
@@ -207,6 +209,7 @@ class _TutorialDemoScreenState extends State<TutorialDemoScreen> {
       ),
       _ => MyRentalsScreen(
         studentUid: _studentUid,
+        loanStream: Stream.value(mockLoans),
         reservationService: _service,
       ),
     };

@@ -3,8 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../../data/mock_data.dart';
-import '../../models/rental.dart';
+import '../../models/loan.dart';
 import '../../models/reservation.dart';
 import '../../models/waitlist_entry.dart';
 import '../../services/reservation_service.dart';
@@ -13,12 +12,14 @@ class MyRentalsScreen extends StatefulWidget {
   const MyRentalsScreen({
     super.key,
     this.reservationService,
+    this.loanStream,
     this.studentUid = 'prototype-student',
   });
 
   final ReservationService? reservationService;
+  final Stream<List<Loan>>? loanStream;
 
-  // Temporary fallback until authentication passes the signed-in UID.
+  // Firebase Auth UID used to scope this student's loans.
   final String studentUid;
 
   @override
@@ -27,6 +28,8 @@ class MyRentalsScreen extends StatefulWidget {
 
 class _MyRentalsScreenState extends State<MyRentalsScreen> {
   late final ReservationService _reservationService;
+  late final Stream<List<Loan>> _loanStream =
+      widget.loanStream ?? const Stream<List<Loan>>.empty();
 
   List<Reservation> _reservations = [];
   List<WaitlistEntry> _waitlistEntries = [];
@@ -56,11 +59,13 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
 
   Future<void> _loadReservations() async {
     try {
-      final reservations = await _reservationService.getReservationsForStudent(
+      final reservationsFuture = _reservationService.getReservationsForStudent(
         widget.studentUid,
       );
-      final waitlistEntries = await _reservationService
+      final waitlistEntriesFuture = _reservationService
           .getWaitlistEntriesForStudent(widget.studentUid);
+      final reservations = await reservationsFuture;
+      final waitlistEntries = await waitlistEntriesFuture;
 
       if (!mounted) {
         return;
@@ -167,108 +172,140 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
         return first.joinedAt.compareTo(second.joinedAt);
       });
 
-    final checkedOutRentals =
-        mockRentals
-            .where((rental) => rental.status == RentalStatus.checkedOut)
-            .toList()
-          ..sort((first, second) {
-            final firstDeadline = first.dueDate;
-            final secondDeadline = second.dueDate;
+    return StreamBuilder<List<Loan>>(
+      stream: _loanStream,
+      builder: (context, loanSnapshot) {
+        final loansLoaded =
+            loanSnapshot.hasData ||
+            (!loanSnapshot.hasError &&
+                loanSnapshot.connectionState == ConnectionState.done);
+        final loans = loanSnapshot.data ?? const <Loan>[];
+        final activeLoans = loans.where((loan) => loan.isActive).toList()
+          ..sort((a, b) => a.dueAt.compareTo(b.dueAt));
+        final returnedLoans = loans.where((loan) => !loan.isActive).toList()
+          ..sort((a, b) => b.returnedAt!.compareTo(a.returnedAt!));
 
-            if (firstDeadline == null && secondDeadline == null) {
-              return first.equipmentName.compareTo(second.equipmentName);
-            }
-
-            if (firstDeadline == null) {
-              return 1;
-            }
-
-            if (secondDeadline == null) {
-              return -1;
-            }
-
-            return firstDeadline.compareTo(secondDeadline);
-          });
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('My Rentals', style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 6),
-          const Text(
-            'Checked-out items have a fixed 14-day rental period. '
-            'Reservations expire if not picked up within one day. '
-            'Waitlisted items show your current queue position.',
-            style: TextStyle(color: AppColors.muted),
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'My Rentals',
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Checked-out items have a fixed 14-day rental period. '
+                'Reservations expire if not picked up within one day. '
+                'Waitlisted items show your current queue position.',
+                style: TextStyle(color: AppColors.muted),
+              ),
+              const SizedBox(height: 24),
+              Text(
+                'Checked Out',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 12),
+              if (loanSnapshot.hasError)
+                const _MessageCard(
+                  icon: Icons.error_outline,
+                  message: 'Your loans could not be loaded.',
+                  color: AppColors.csunRed,
+                )
+              else if (!loansLoaded)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (activeLoans.isEmpty)
+                const _MessageCard(
+                  icon: Icons.inventory_2_outlined,
+                  message:
+                      'You do not currently have any checked-out equipment.',
+                  color: AppColors.muted,
+                )
+              else
+                for (final loan in activeLoans) ...[
+                  _LoanCard(loan: loan),
+                  const SizedBox(height: 14),
+                ],
+              const SizedBox(height: 28),
+              Text(
+                'Pending Pickup',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 12),
+              if (_loadingReservations)
+                const Center(child: CircularProgressIndicator())
+              else if (_reservationLoadFailed)
+                const _MessageCard(
+                  icon: Icons.error_outline,
+                  message: 'Equipment requests could not be loaded.',
+                  color: AppColors.csunRed,
+                )
+              else if (pendingReservations.isEmpty)
+                const _MessageCard(
+                  icon: Icons.event_available_outlined,
+                  message: 'You do not have any equipment waiting for pickup.',
+                  color: AppColors.muted,
+                )
+              else
+                for (final reservation in pendingReservations) ...[
+                  _ReservationCard(
+                    reservation: reservation,
+                    onDetails: () => _showReservationDetails(reservation),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+              const SizedBox(height: 28),
+              Text('Waitlist', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 12),
+              if (_loadingReservations)
+                const Center(child: CircularProgressIndicator())
+              else if (_reservationLoadFailed)
+                const _MessageCard(
+                  icon: Icons.error_outline,
+                  message: 'Waitlist requests could not be loaded.',
+                  color: AppColors.csunRed,
+                )
+              else if (sortedWaitlistEntries.isEmpty)
+                const _MessageCard(
+                  icon: Icons.format_list_numbered,
+                  message: 'You are not currently on any equipment waitlists.',
+                  color: AppColors.muted,
+                )
+              else
+                for (final entry in sortedWaitlistEntries) ...[
+                  _WaitlistCard(
+                    entry: entry,
+                    onDetails: () => _showWaitlistDetails(entry),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+              if (loansLoaded && !loanSnapshot.hasError) ...[
+                const SizedBox(height: 28),
+                Text(
+                  'Loan History',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 12),
+                if (returnedLoans.isEmpty)
+                  const _MessageCard(
+                    icon: Icons.history,
+                    message: 'You do not have any returned loans yet.',
+                    color: AppColors.muted,
+                  )
+                else
+                  for (final loan in returnedLoans) ...[
+                    _LoanCard(loan: loan),
+                    const SizedBox(height: 14),
+                  ],
+              ],
+            ],
           ),
-          const SizedBox(height: 24),
-          Text('Pending Pickup', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 12),
-          if (_loadingReservations)
-            const Center(child: CircularProgressIndicator())
-          else if (_reservationLoadFailed)
-            const _MessageCard(
-              icon: Icons.error_outline,
-              message: 'Equipment requests could not be loaded.',
-              color: AppColors.csunRed,
-            )
-          else if (pendingReservations.isEmpty)
-            const _MessageCard(
-              icon: Icons.event_available_outlined,
-              message: 'You do not have any equipment waiting for pickup.',
-              color: AppColors.muted,
-            )
-          else
-            for (final reservation in pendingReservations) ...[
-              _ReservationCard(
-                reservation: reservation,
-                onDetails: () => _showReservationDetails(reservation),
-              ),
-              const SizedBox(height: 14),
-            ],
-          const SizedBox(height: 28),
-          Text('Waitlist', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 12),
-          if (_loadingReservations)
-            const Center(child: CircularProgressIndicator())
-          else if (_reservationLoadFailed)
-            const _MessageCard(
-              icon: Icons.error_outline,
-              message: 'Waitlist requests could not be loaded.',
-              color: AppColors.csunRed,
-            )
-          else if (sortedWaitlistEntries.isEmpty)
-            const _MessageCard(
-              icon: Icons.format_list_numbered,
-              message: 'You are not currently on any equipment waitlists.',
-              color: AppColors.muted,
-            )
-          else
-            for (final entry in sortedWaitlistEntries) ...[
-              _WaitlistCard(
-                entry: entry,
-                onDetails: () => _showWaitlistDetails(entry),
-              ),
-              const SizedBox(height: 14),
-            ],
-          const SizedBox(height: 28),
-          Text('Checked Out', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 12),
-          if (checkedOutRentals.isEmpty)
-            const _MessageCard(
-              icon: Icons.inventory_2_outlined,
-              message: 'You do not currently have any checked-out equipment.',
-              color: AppColors.muted,
-            )
-          else
-            for (final rental in checkedOutRentals) ...[
-              _RentalCard(rental: rental),
-              const SizedBox(height: 14),
-            ],
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -458,16 +495,26 @@ class _WaitlistCard extends StatelessWidget {
   }
 }
 
-class _RentalCard extends StatelessWidget {
-  const _RentalCard({required this.rental});
+class _LoanCard extends StatelessWidget {
+  const _LoanCard({required this.loan});
 
-  final Rental rental;
+  final Loan loan;
 
   @override
   Widget build(BuildContext context) {
-    final remaining = rental.daysRemaining;
-    final urgent = remaining != null && remaining <= 5;
-    final accent = urgent ? AppColors.csunRed : AppColors.success;
+    final isActive = loan.isActive;
+    final remainingDays = (loan.dueAt.difference(DateTime.now()).inHours / 24)
+        .ceil();
+    final accent = isActive
+        ? loan.isOverdue || remainingDays <= 5
+              ? AppColors.csunRed
+              : AppColors.success
+        : AppColors.muted;
+    final status = isActive
+        ? loan.isOverdue
+              ? 'Return overdue'
+              : '$remainingDays days remaining'
+        : 'Returned ${_formatDate(loan.returnedAt!)}';
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -484,12 +531,12 @@ class _RentalCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                rental.equipmentName,
+                loan.equipmentName,
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 5),
               Text(
-                '${rental.id}  •  ${rental.assetTag}',
+                '${loan.unitId}  •  Checked out ${_formatDate(loan.checkedOutAt)}',
                 style: const TextStyle(color: AppColors.muted, fontSize: 13),
               ),
               const SizedBox(height: 12),
@@ -503,7 +550,7 @@ class _RentalCard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
-                  '$remaining days remaining',
+                  status,
                   style: TextStyle(
                     color: accent,
                     fontSize: 12,
@@ -514,17 +561,8 @@ class _RentalCard extends StatelessWidget {
             ],
           );
 
-          final action = OutlinedButton.icon(
-            onPressed: () {},
-            icon: const Icon(Icons.assignment_return_outlined),
-            label: const Text('Return details'),
-          );
-
           if (compact) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [details, const SizedBox(height: 16), action],
-            );
+            return details;
           }
 
           return Row(
@@ -536,11 +574,13 @@ class _RentalCard extends StatelessWidget {
                   color: accent.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Icon(Icons.inventory_2_outlined, color: accent),
+                child: Icon(
+                  isActive ? Icons.inventory_2_outlined : Icons.history,
+                  color: accent,
+                ),
               ),
               const SizedBox(width: 18),
               Expanded(child: details),
-              action,
             ],
           );
         },
@@ -548,6 +588,8 @@ class _RentalCard extends StatelessWidget {
     );
   }
 }
+
+String _formatDate(DateTime date) => '${date.month}/${date.day}/${date.year}';
 
 class _MessageCard extends StatelessWidget {
   const _MessageCard({

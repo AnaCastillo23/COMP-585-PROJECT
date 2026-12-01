@@ -99,14 +99,16 @@ class LoanService {
             .toList();
       });
 
-  /// Needs a composite index (studentUid + checkedOutAt). Firestore logs a
-  /// link to create it the first time this runs.
+  /// Newest first. Sorting locally avoids requiring a composite index.
   Stream<List<Loan>> watchStudentLoans(String studentUid) => _db
       .collection('loans')
       .where('studentUid', isEqualTo: studentUid)
-      .orderBy('checkedOutAt', descending: true)
       .snapshots()
-      .map((s) => s.docs.map(Loan.fromDoc).toList());
+      .map((s) {
+        final loans = s.docs.map(Loan.fromDoc).toList()
+          ..sort((a, b) => b.checkedOutAt.compareTo(a.checkedOutAt));
+        return loans;
+      });
 
   /// Creates the loan and marks the unit unavailable in one transaction, so
   /// two staff members can't check out the same unit.

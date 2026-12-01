@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../core/theme/app_theme.dart';
+import '../models/loan.dart';
 import '../models/user_role.dart';
 import '../screens/profile_screen.dart';
 import '../screens/staff/staff_dashboard.dart';
@@ -16,6 +17,7 @@ import '../screens/staff/manage_equipment_screen.dart';
 import '../screens/staff/checkout_screen.dart';
 import '../services/equipment_service.dart';
 import '../services/firestore_reservation_service.dart';
+import '../services/loan_service.dart';
 
 class ResponsiveAppShell extends StatefulWidget {
   const ResponsiveAppShell({
@@ -33,6 +35,8 @@ class ResponsiveAppShell extends StatefulWidget {
 
 class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
   late UserRole _role;
+  late String _studentUid;
+  late Stream<List<Loan>> _studentLoanStream;
   Stream<DocumentSnapshot<Map<String, dynamic>>>? _userStream;
   int _selectedIndex = 0;
   bool _showProfile = false;
@@ -44,6 +48,10 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
     _role = widget.initialRole;
 
     final user = FirebaseAuth.instance.currentUser;
+    _studentUid = user?.uid ?? 'prototype-student';
+    _studentLoanStream = user == null
+        ? const Stream<List<Loan>>.empty()
+        : LoanService().watchStudentLoans(user.uid);
     if (user != null) {
       _userStream = FirebaseFirestore.instance
           .collection('users')
@@ -70,7 +78,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
             Icons.inventory_2,
           ),
           _Destination(
-            'Checkouts',
+            'Checkouts / Returns',
             Icons.qr_code_scanner,
             Icons.qr_code_scanner,
           ),
@@ -86,22 +94,27 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
         0 => StudentDashboardScreen(
           onBrowseAll: () => setState(() => _selectedIndex = 1),
           reservationService: FirestoreReservationService.shared,
+          studentUid: _studentUid,
+          loanStream: _studentLoanStream,
         ),
         1 => EquipmentCatalogScreen(
-          studentUid: FirebaseAuth.instance.currentUser?.uid ?? 'prototype-student',
+          studentUid: _studentUid,
           equipmentService: FirestoreEquipmentService(),
           reservationService: FirestoreReservationService.shared,
         ),
         2 => MyRentalsScreen(
-           studentUid: FirebaseAuth.instance.currentUser?.uid ?? 'prototype-student',
-           reservationService: FirestoreReservationService.shared,
+          studentUid: _studentUid,
+          loanStream: _studentLoanStream,
+          reservationService: FirestoreReservationService.shared,
         ),
         _ => const StudentDashboardScreen(onBrowseAll: _noop),
       };
     }
 
     return switch (_selectedIndex) {
-      0 => const StaffDashboardScreen(),
+      0 => StaffDashboardScreen(
+        onOpenCheckouts: () => setState(() => _selectedIndex = 2),
+      ),
       1 => const ManageEquipmentScreen(),
       2 => const CheckoutsScreen(),
       _ => const StaffDashboardScreen(),
