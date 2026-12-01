@@ -13,6 +13,7 @@ import '../../widgets/equipment_card.dart';
 import '../../widgets/equipment_reservation_flow.dart';
 import '../../services/tutorial_service.dart';
 import 'tutorial_screen.dart';
+
 import 'package:firebase_auth/firebase_auth.dart';
 
 class StudentDashboardScreen extends StatefulWidget {
@@ -21,7 +22,7 @@ class StudentDashboardScreen extends StatefulWidget {
     required this.onBrowseAll,
     this.reservationService,
     this.studentUid = 'prototype-student',
-     this.checkFirstLoginTutorial = true,
+    this.checkFirstLoginTutorial = true,
   });
 
   final bool checkFirstLoginTutorial;
@@ -237,11 +238,11 @@ class _DashboardContent extends StatelessWidget {
           spacing: 12,
           runSpacing: 12,
           children: [
-            _StatCard(
-              label: 'Available items',
-              value: '$availableItemCount',
-              icon: Icons.inventory_2_outlined,
-            ),
+            // _StatCard(
+            //   label: 'Available items',
+            //   value: '$availableItemCount',
+            //   icon: Icons.inventory_2_outlined,
+            // ),
             _StatCard(
               label: 'Checked out',
               value: '${checkedOutRentals.length}',
