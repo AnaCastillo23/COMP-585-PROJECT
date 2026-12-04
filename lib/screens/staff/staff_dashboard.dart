@@ -1,12 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../models/activity_entry.dart';
 import '../../models/equipment.dart';
 import '../../models/loan.dart';
+import '../../models/reservation.dart';
 import '../../services/activity_service.dart';
 import '../../services/equipment_service.dart';
+import '../../services/firestore_reservation_service.dart';
 import '../../services/loan_service.dart';
+import '../../services/reservation_service.dart';
 import 'equipment_form_dialog.dart';
 
 class StaffDashboardScreen extends StatelessWidget {
@@ -15,11 +20,15 @@ class StaffDashboardScreen extends StatelessWidget {
     this.equipmentService,
     this.onOpenCheckouts,
     this.userName = '',
+    this.reservationService,
+    this.activityService,
   });
 
   final EquipmentService? equipmentService;
   final VoidCallback? onOpenCheckouts;
   final String userName;
+  final ReservationService? reservationService;
+  final ActivityService? activityService;
 
   @override
   Widget build(BuildContext context) {
@@ -43,7 +52,13 @@ class StaffDashboardScreen extends StatelessWidget {
           const SizedBox(height: 22),
           _StatsRow(service: service),
           const SizedBox(height: 28),
-          _QuickActions(service: service, onOpenCheckouts: onOpenCheckouts),
+          _QuickActions(
+            service: service,
+            reservationService:
+                reservationService ?? FirestoreReservationService.shared,
+            activityService: activityService ?? ActivityService(),
+            onOpenCheckouts: onOpenCheckouts,
+          ),
           const SizedBox(height: 28),
           const _ActivityList(),
         ],
@@ -181,10 +196,33 @@ class _StaffStat extends StatelessWidget {
 //_QuickActions widget builds the staff dashboard's quick actions section, which includes a featured action for scanning equipment and
 // four additional quick action tiles for finding students, viewing reservations, adding equipment, and reporting issues. The layout adapts to the available width, displaying the tiles in rows or columns as appropriate.
 class _QuickActions extends StatelessWidget {
-  const _QuickActions({required this.service, required this.onOpenCheckouts});
+  const _QuickActions({
+    required this.service,
+    required this.reservationService,
+    required this.activityService,
+    required this.onOpenCheckouts,
+  });
 
   final EquipmentService service;
+  final ReservationService reservationService;
+  final ActivityService activityService;
   final VoidCallback? onOpenCheckouts;
+
+  Future<void> _openIssueDialog(BuildContext context) async {
+    final reported = await showDialog<bool>(
+      context: context,
+      builder: (_) => _IssueReportDialog(
+        equipmentService: service,
+        activityService: activityService,
+      ),
+    );
+    if (reported != true || !context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Issue reported and equipment flagged for maintenance.'),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -209,10 +247,14 @@ class _QuickActions extends StatelessWidget {
               builder: (_) => _StudentLookupDialog(loans: LoanService()),
             ),
           ),
-          const _QuickActionTile(
+          _QuickActionTile(
             icon: Icons.event_outlined,
             title: 'Reservations',
             description: 'View upcoming pickups',
+            onTap: () => showDialog<void>(
+              context: context,
+              builder: (_) => _ReservationsDialog(service: reservationService),
+            ),
           ),
           _QuickActionTile(
             icon: Icons.add_box_outlined,
@@ -220,10 +262,11 @@ class _QuickActions extends StatelessWidget {
             description: 'Register a new asset',
             onTap: () => showEquipmentFormDialog(context, service),
           ),
-          const _QuickActionTile(
+          _QuickActionTile(
             icon: Icons.build_outlined,
             title: 'Report issue',
             description: 'Flag damaged equipment',
+            onTap: () => _openIssueDialog(context),
           ),
         ];
 
@@ -392,6 +435,407 @@ class _QuickActionTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ReservationsDialog extends StatefulWidget {
+  const _ReservationsDialog({required this.service});
+
+  final ReservationService service;
+
+  @override
+  State<_ReservationsDialog> createState() => _ReservationsDialogState();
+}
+
+class _ReservationsDialogState extends State<_ReservationsDialog> {
+  bool _loading = true;
+  Object? _error;
+  List<Reservation> _reservations = [];
+
+  @override
+  void initState() {
+    super.initState();
+    widget.service.addListener(_reload);
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    widget.service.removeListener(_reload);
+    super.dispose();
+  }
+
+  void _reload() => unawaited(_load());
+
+  Future<void> _load() async {
+    try {
+      final reservations = await widget.service.getAllReservations();
+      final now = DateTime.now();
+      final upcoming =
+          reservations
+              .where(
+                (reservation) =>
+                    reservation.status == ReservationStatus.pendingPickup &&
+                    !reservation.isExpiredAt(now),
+              )
+              .toList()
+            ..sort((a, b) => a.pickupDeadline.compareTo(b.pickupDeadline));
+
+      if (!mounted) return;
+      setState(() {
+        _reservations = upcoming;
+        _loading = false;
+        _error = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = error;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = (MediaQuery.sizeOf(context).width - 72)
+        .clamp(0.0, 560.0)
+        .toDouble();
+
+    return AlertDialog(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      title: const Text('Upcoming reservations'),
+      content: SizedBox(
+        width: width,
+        height: 320,
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+            ? Center(
+                child: Text(
+                  'Could not load reservations: $_error',
+                  style: const TextStyle(color: AppColors.csunRed),
+                ),
+              )
+            : _reservations.isEmpty
+            ? const Center(
+                child: Text(
+                  'There are no upcoming pickups.',
+                  style: TextStyle(color: AppColors.muted),
+                ),
+              )
+            : ListView.separated(
+                itemCount: _reservations.length,
+                separatorBuilder: (context, index) => const Divider(height: 1),
+                itemBuilder: (context, index) {
+                  final reservation = _reservations[index];
+                  final localizations = MaterialLocalizations.of(context);
+                  final pickupDate = localizations.formatMediumDate(
+                    reservation.pickupDeadline,
+                  );
+                  final pickupTime = localizations.formatTimeOfDay(
+                    TimeOfDay.fromDateTime(reservation.pickupDeadline),
+                  );
+
+                  return ListTile(
+                    leading: const Icon(
+                      Icons.event_outlined,
+                      color: AppColors.csunRed,
+                    ),
+                    title: Text(reservation.equipmentName),
+                    subtitle: Text(
+                      '${reservation.id}\nPickup by $pickupDate at $pickupTime',
+                    ),
+                    isThreeLine: true,
+                  );
+                },
+              ),
+      ),
+      actions: [
+        if (_error != null)
+          TextButton(onPressed: _load, child: const Text('Retry')),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    );
+  }
+}
+
+typedef _ReportableUnit = ({Equipment equipment, EquipmentUnit unit});
+
+class _IssueReportDialog extends StatefulWidget {
+  const _IssueReportDialog({
+    required this.equipmentService,
+    required this.activityService,
+  });
+
+  final EquipmentService equipmentService;
+  final ActivityService activityService;
+
+  @override
+  State<_IssueReportDialog> createState() => _IssueReportDialogState();
+}
+
+class _IssueReportDialogState extends State<_IssueReportDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _detailsController = TextEditingController();
+  final _equipmentIdFilterController = TextEditingController();
+
+  late final Stream<List<Equipment>> _equipmentStream;
+  String? _selectedEquipmentId;
+  String? _selectedUnitId;
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _equipmentStream = widget.equipmentService.watchEquipment();
+  }
+
+  @override
+  void dispose() {
+    _detailsController.dispose();
+    _equipmentIdFilterController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit(_ReportableUnit unit) async {
+    if (_formKey.currentState?.validate() != true) return;
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+
+    try {
+      await widget.activityService.reportMaintenanceIssue(
+        unitId: unit.unit.id,
+        equipmentName: unit.equipment.name,
+        details: _detailsController.text,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not report issue: $error');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = (MediaQuery.sizeOf(context).width - 72)
+        .clamp(0.0, 560.0)
+        .toDouble();
+
+    return StreamBuilder<List<Equipment>>(
+      stream: _equipmentStream,
+      builder: (context, snapshot) {
+        final reportableUnits = [
+          for (final equipment in snapshot.data ?? const <Equipment>[])
+            for (final unit in equipment.units)
+              if (unit.status != EquipmentStatus.maintenance)
+                (equipment: equipment, unit: unit),
+        ];
+        final idFilter = _equipmentIdFilterController.text.trim().toLowerCase();
+        final filteredUnits = reportableUnits
+            .where(
+              (option) =>
+                  idFilter.isEmpty ||
+                  option.unit.id.toLowerCase().contains(idFilter),
+            )
+            .toList();
+        final equipmentOptions = <Equipment>[];
+        final seenEquipmentIds = <String>{};
+        for (final option in filteredUnits) {
+          if (seenEquipmentIds.add(option.equipment.id)) {
+            equipmentOptions.add(option.equipment);
+          }
+        }
+        equipmentOptions.sort((a, b) => a.name.compareTo(b.name));
+
+        final selectedEquipment = equipmentOptions
+            .where((equipment) => equipment.id == _selectedEquipmentId)
+            .firstOrNull;
+        final unitOptions = selectedEquipment == null
+            ? <_ReportableUnit>[]
+            : filteredUnits
+                  .where(
+                    (option) => option.equipment.id == selectedEquipment.id,
+                  )
+                  .toList();
+        final selectedUnit = unitOptions
+            .where((option) => option.unit.id == _selectedUnitId)
+            .firstOrNull;
+
+        return AlertDialog(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          title: const Text('Report an equipment issue'),
+          content: SizedBox(
+            width: width,
+            child: snapshot.hasError
+                ? Text(
+                    'Could not load equipment: ${snapshot.error}',
+                    style: const TextStyle(color: AppColors.csunRed),
+                  )
+                : !snapshot.hasData
+                ? const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                : Form(
+                    key: _formKey,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TextField(
+                          controller: _equipmentIdFilterController,
+                          decoration: const InputDecoration(
+                            labelText: 'Filter by Equipment ID',
+                            hintText: 'e.g. EQ-0001',
+                            prefixIcon: Icon(Icons.search),
+                          ),
+                          onChanged: (_) => setState(() {
+                            _selectedEquipmentId = null;
+                            _selectedUnitId = null;
+                          }),
+                        ),
+                        const SizedBox(height: 12),
+                        const Center(
+                          child: Text(
+                            'Or',
+                            style: TextStyle(
+                              color: AppColors.muted,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        if (reportableUnits.isEmpty)
+                          const Text(
+                            'There are no equipment units available to report.',
+                            style: TextStyle(color: AppColors.muted),
+                          )
+                        else if (equipmentOptions.isEmpty)
+                          const Text(
+                            'No equipment matches that ID.',
+                            style: TextStyle(color: AppColors.muted),
+                          )
+                        else
+                          Column(
+                            children: [
+                              DropdownButtonFormField<String>(
+                                key: ValueKey(
+                                  'equipment-$_selectedEquipmentId',
+                                ),
+                                initialValue: selectedEquipment?.id,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Equipment name',
+                                ),
+                                items: [
+                                  for (final equipment in equipmentOptions)
+                                    DropdownMenuItem(
+                                      value: equipment.id,
+                                      child: Text(
+                                        equipment.name,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                ],
+                                onChanged: _saving
+                                    ? null
+                                    : (equipmentId) => setState(() {
+                                        _selectedEquipmentId = equipmentId;
+                                        _selectedUnitId = null;
+                                      }),
+                                validator: (value) =>
+                                    value == null ? 'Select equipment.' : null,
+                              ),
+                              const SizedBox(height: 12),
+                              DropdownButtonFormField<String>(
+                                key: ValueKey('unit-$_selectedUnitId'),
+                                initialValue: selectedUnit?.unit.id,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Specific unit',
+                                ),
+                                items: [
+                                  for (final option in unitOptions)
+                                    DropdownMenuItem(
+                                      value: option.unit.id,
+                                      child: Text(option.unit.id),
+                                    ),
+                                ],
+                                onChanged: _saving || selectedEquipment == null
+                                    ? null
+                                    : (unitId) => setState(
+                                        () => _selectedUnitId = unitId,
+                                      ),
+                                validator: (value) => value == null
+                                    ? 'Select a specific unit.'
+                                    : null,
+                              ),
+                            ],
+                          ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _detailsController,
+                          minLines: 3,
+                          maxLines: 5,
+                          maxLength: 500,
+                          decoration: const InputDecoration(
+                            labelText: 'Describe the issue',
+                            alignLabelWithHint: true,
+                            border: OutlineInputBorder(),
+                          ),
+                          validator: (value) =>
+                              value == null || value.trim().isEmpty
+                              ? 'Enter a description of the issue.'
+                              : null,
+                        ),
+                        if (_error != null) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            _error!,
+                            style: const TextStyle(color: AppColors.csunRed),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: _saving ? null : () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: _saving || selectedUnit == null
+                  ? null
+                  : () => _submit(selectedUnit),
+              child: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Submit report'),
+            ),
+          ],
+        );
+      },
     );
   }
 }

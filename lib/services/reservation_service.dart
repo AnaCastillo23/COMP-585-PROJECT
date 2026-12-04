@@ -18,6 +18,8 @@ abstract interface class ReservationService implements Listenable {
 
   Future<List<Reservation>> getReservationsForStudent(String studentUid);
 
+  Future<List<Reservation>> getAllReservations();
+
   Future<List<WaitlistEntry>> getWaitlistEntriesForStudent(String studentUid);
 }
 
@@ -121,6 +123,13 @@ class InMemoryReservationService extends ChangeNotifier
           ..sort((a, b) => b.reservedAt.compareTo(a.reservedAt));
 
     return List<Reservation>.unmodifiable(studentReservations);
+  }
+
+  @override
+  Future<List<Reservation>> getAllReservations() async {
+    final reservations = [..._reservations]
+      ..sort((a, b) => a.pickupDeadline.compareTo(b.pickupDeadline));
+    return List<Reservation>.unmodifiable(reservations);
   }
 
   @override
