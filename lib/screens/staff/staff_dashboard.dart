@@ -14,14 +14,17 @@ class StaffDashboardScreen extends StatelessWidget {
     super.key,
     this.equipmentService,
     this.onOpenCheckouts,
+    this.userName = '',
   });
 
   final EquipmentService? equipmentService;
   final VoidCallback? onOpenCheckouts;
+  final String userName;
 
   @override
   Widget build(BuildContext context) {
     final service = equipmentService ?? FirestoreEquipmentService();
+    final userName = this.userName.trim();
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
@@ -29,7 +32,7 @@ class StaffDashboardScreen extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Staff Dashboard',
+            userName.isEmpty ? 'Staff Dashboard' : 'Welcome back, $userName',
             style: Theme.of(context).textTheme.headlineMedium,
           ),
           const SizedBox(height: 6),

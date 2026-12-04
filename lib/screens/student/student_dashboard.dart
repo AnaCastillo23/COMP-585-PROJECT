@@ -24,6 +24,7 @@ class StudentDashboardScreen extends StatefulWidget {
     this.loanStream,
     this.studentUid = 'prototype-student',
     this.checkFirstLoginTutorial = true,
+    this.userName = '',
   });
 
   final bool checkFirstLoginTutorial;
@@ -31,6 +32,7 @@ class StudentDashboardScreen extends StatefulWidget {
   final ReservationService? reservationService;
   final Stream<List<Loan>>? loanStream;
   final String studentUid;
+  final String userName;
 
   @override
   State<StudentDashboardScreen> createState() => _StudentDashboardScreenState();
@@ -116,6 +118,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final currentTime = DateTime.now();
+    final userName = widget.userName.trim();
 
     final activeReservationCount = _reservations.where((reservation) {
       return reservation.status == ReservationStatus.pendingPickup &&
@@ -160,7 +163,9 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Welcome back, Matador',
+                    userName.isEmpty
+                        ? 'Welcome back'
+                        : 'Welcome back, $userName',
                     style: Theme.of(context).textTheme.headlineMedium,
                   ),
                   const SizedBox(height: 6),

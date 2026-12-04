@@ -84,7 +84,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
           ),
         ];
 
-  Widget get _selectedScreen {
+  Widget _selectedScreen(String name) {
     if (_showProfile) {
       return ProfileScreen(role: _role);
     }
@@ -96,6 +96,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
           reservationService: FirestoreReservationService.shared,
           studentUid: _studentUid,
           loanStream: _studentLoanStream,
+          userName: name,
         ),
         1 => EquipmentCatalogScreen(
           studentUid: _studentUid,
@@ -114,6 +115,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
     return switch (_selectedIndex) {
       0 => StaffDashboardScreen(
         onOpenCheckouts: () => setState(() => _selectedIndex = 2),
+        userName: name,
       ),
       1 => const ManageEquipmentScreen(),
       2 => const CheckoutsScreen(),
@@ -123,23 +125,13 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
 
   static void _noop() {}
 
-  void _switchRole() {
-    setState(() {
-      _role = _role == UserRole.student ? UserRole.staff : UserRole.student;
-      _selectedIndex = 0;
-      _showProfile = false;
-    });
-  }
-
   Future<void> _signOut() async {
     await FirebaseAuth.instance.signOut();
     widget.onSignOut();
   }
 
   void _handleAccountAction(String action) {
-    if (action == 'switch-role') {
-      _switchRole();
-    } else if (action == 'profile') {
+    if (action == 'profile') {
       setState(() => _showProfile = true);
     } else if (action == 'sign-out') {
       _signOut();
@@ -219,10 +211,13 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: _userStream,
       builder: (context, snapshot) {
-        final name =
-            (snapshot.data?.data()?['name'] as String?) ??
-            FirebaseAuth.instance.currentUser?.displayName ??
-            'User';
+        final profileName = snapshot.data?.data()?['name'];
+        final authName = FirebaseAuth.instance.currentUser?.displayName;
+        final name = profileName is String && profileName.trim().isNotEmpty
+            ? profileName.trim()
+            : authName != null && authName.trim().isNotEmpty
+            ? authName.trim()
+            : 'User';
         return LayoutBuilder(
           builder: (context, constraints) {
             final desktop = constraints.maxWidth >= 900;
@@ -260,7 +255,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
                       onAccountAction: _handleAccountAction,
                       onNotificationsTap: _toggleNotifications,
                     ),
-                    Expanded(child: _selectedScreen),
+                    Expanded(child: _selectedScreen(name)),
                   ],
                 ),
                 Positioned.fill(
@@ -341,15 +336,10 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
             icon: const Icon(Icons.notifications_none),
           ),
           PopupMenuButton<String>(
+            offset: const Offset(0, 56),
             onSelected: _handleAccountAction,
             color: Colors.white,
             itemBuilder: (context) => [
-              PopupMenuItem(
-                value: 'switch-role',
-                child: Text(
-                  'Switch to ${_role == UserRole.student ? 'staff' : 'student'} view', // this controls switching between users
-                ),
-              ),
               // Add a menu item for the user's profile
               const PopupMenuItem(
                 value: 'profile',
@@ -391,7 +381,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
           ),
         ],
       ),
-      body: Stack(clipBehavior: Clip.none, children: [_selectedScreen]),
+      body: Stack(clipBehavior: Clip.none, children: [_selectedScreen(name)]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedIndex,
         onDestinationSelected: (index) => setState(() {
@@ -530,7 +520,7 @@ class _SidebarItem extends StatelessWidget {
   }
 }
 
-class _TopBar extends StatelessWidget {
+class _TopBar extends StatefulWidget {
   const _TopBar({
     required this.role,
     required this.name,
@@ -542,6 +532,13 @@ class _TopBar extends StatelessWidget {
   final String name;
   final ValueChanged<String> onAccountAction;
   final VoidCallback onNotificationsTap;
+
+  @override
+  State<_TopBar> createState() => _TopBarState();
+}
+
+class _TopBarState extends State<_TopBar> {
+  bool _accountMenuOpen = false;
 
   @override
   Widget build(BuildContext context) {
@@ -556,21 +553,21 @@ class _TopBar extends StatelessWidget {
         children: [
           const Spacer(),
           IconButton(
-            onPressed: onNotificationsTap,
+            onPressed: widget.onNotificationsTap,
             tooltip: 'Notifications',
             icon: const Icon(Icons.notifications_none),
           ),
           const SizedBox(width: 8),
           PopupMenuButton<String>(
-            onSelected: onAccountAction,
+            offset: const Offset(0, 56),
+            onOpened: () => setState(() => _accountMenuOpen = true),
+            onCanceled: () => setState(() => _accountMenuOpen = false),
+            onSelected: (action) {
+              setState(() => _accountMenuOpen = false);
+              widget.onAccountAction(action);
+            },
             color: Colors.white,
             itemBuilder: (context) => [
-              PopupMenuItem(
-                value: 'switch-role',
-                child: Text(
-                  'Switch to ${role == UserRole.student ? 'staff' : 'student'} view',
-                ),
-              ),
               const PopupMenuItem(
                 value: 'profile',
                 child: Row(
@@ -598,7 +595,7 @@ class _TopBar extends StatelessWidget {
                   backgroundColor: AppColors.csunRed,
                   foregroundColor: Colors.white,
                   child: Text(
-                    initialsFor(name),
+                    initialsFor(widget.name),
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                   ),
                 ),
@@ -608,11 +605,11 @@ class _TopBar extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      shortName(name),
+                      shortName(widget.name),
                       style: TextStyle(fontWeight: FontWeight.w600),
                     ),
                     Text(
-                      role.label,
+                      widget.role.label,
                       style: const TextStyle(
                         color: AppColors.muted,
                         fontSize: 12,
@@ -621,7 +618,12 @@ class _TopBar extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(width: 4),
-                const Icon(Icons.arrow_drop_down),
+                AnimatedRotation(
+                  turns: _accountMenuOpen ? 0.5 : 0,
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeInOut,
+                  child: const Icon(Icons.arrow_drop_down),
+                ),
               ],
             ),
           ),
