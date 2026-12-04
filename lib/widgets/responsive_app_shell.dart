@@ -63,7 +63,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
   List<_Destination> get _destinations => _role == UserRole.student
       ? const [
           _Destination('Dashboard', Icons.dashboard_outlined, Icons.dashboard),
-          _Destination('Browse', Icons.grid_view_outlined, Icons.grid_view),
+          _Destination('Browse', Icons.search, Icons.search),
           _Destination(
             'My Rentals',
             Icons.assignment_outlined,

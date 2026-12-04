@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/navigation/slide_page_route.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/user_role.dart';
+
 import 'package:flutter/services.dart';
 
 class CreateAccountScreen extends StatefulWidget {
@@ -50,6 +51,14 @@ These terms may be updated at any time. Continued use of the system means you ac
 
 This is sample text for a class project and is not a legal agreement.
 ''';
+  static const _termsHeadings = {
+    '1. Acceptance of Terms',
+    '2. Equipment Responsibility',
+    '3. Late and Damaged Items',
+    '4. Account Use',
+    '5. Privacy',
+    '6. Changes',
+  };
 
   @override
   void dispose() {
@@ -60,16 +69,17 @@ This is sample text for a class project and is not a legal agreement.
     _confirmController.dispose();
     super.dispose();
   }
-  Future<void> _rollback(User? user) async {
-  try {
-    await user?.delete(); // remove the half-created Auth account
-  } catch (_) {}
-  try {
-    await FirebaseAuth.instance.signOut();
-  } catch (_) {}
-}
 
-Future<bool?> _showTerms() {
+  Future<void> _rollback(User? user) async {
+    try {
+      await user?.delete(); // remove the half-created Auth account
+    } catch (_) {}
+    try {
+      await FirebaseAuth.instance.signOut();
+    } catch (_) {}
+  }
+
+  Future<bool?> _showTerms() {
     return showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -78,6 +88,7 @@ Future<bool?> _showTerms() {
 
         return StatefulBuilder(
           builder: (context, setDialogState) => AlertDialog(
+            backgroundColor: Colors.white,
             title: const Text('Terms and Conditions'),
             content: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 480, maxHeight: 400),
@@ -85,14 +96,13 @@ Future<bool?> _showTerms() {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Expanded(
-                    child: SingleChildScrollView(child: Text(_termsText)),
+                  Expanded(
+                    child: SingleChildScrollView(child: _termsContent()),
                   ),
                   const SizedBox(height: 8),
                   CheckboxListTile(
                     value: agreed,
-                    onChanged: (v) =>
-                        setDialogState(() => agreed = v ?? false),
+                    onChanged: (v) => setDialogState(() => agreed = v ?? false),
                     controlAffinity: ListTileControlAffinity.leading,
                     contentPadding: EdgeInsets.zero,
                     title: const Text('I have read and agree to the terms'),
@@ -117,6 +127,25 @@ Future<bool?> _showTerms() {
       },
     );
   }
+
+  Widget _termsContent() {
+    final lines = _termsText.split('\n');
+
+    return Text.rich(
+      TextSpan(
+        children: [
+          for (var i = 0; i < lines.length; i++)
+            TextSpan(
+              text: i == lines.length - 1 ? lines[i] : '${lines[i]}\n',
+              style: _termsHeadings.contains(lines[i])
+                  ? const TextStyle(fontWeight: FontWeight.bold)
+                  : null,
+            ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _createAccount() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -148,71 +177,72 @@ Future<bool?> _showTerms() {
       }
 
       // Reserve the student ID and create the profile atomically.
-    try {
-      final db = FirebaseFirestore.instance;
-      final batch = db.batch();
+      try {
+        final db = FirebaseFirestore.instance;
+        final batch = db.batch();
 
-      batch.set(db.collection('studentIds').doc(studentId), {
-        'uid': user.uid,
-      });
-      batch.set(db.collection('users').doc(user.uid), {
-        'name': name,
-        'email': email,
-        'studentId': studentId,
-        'role': 'student',
-        'createdAt': FieldValue.serverTimestamp(),
-      });
+        batch.set(db.collection('studentIds').doc(studentId), {
+          'uid': user.uid,
+        });
+        batch.set(db.collection('users').doc(user.uid), {
+          'name': name,
+          'email': email,
+          'studentId': studentId,
+          'role': 'student',
+          'createdAt': FieldValue.serverTimestamp(),
+        });
 
-      await batch.commit();
-    } on FirebaseException catch (e) {
-      await _rollback(user); // delete the half-created Auth account
+        await batch.commit();
+      } on FirebaseException catch (e) {
+        await _rollback(user); // delete the half-created Auth account
+        if (!mounted) return;
+
+        setState(() {
+          _errorMessage = e.code == 'permission-denied'
+              ? 'That student ID is already registered.'
+              : 'Account setup failed. Please try again.';
+        });
+        return; // `finally` still turns off the loading spinner
+      }
+
+      try {
+        await user.updateDisplayName(name);
+      } catch (_) {}
+
+      if (!mounted) return;
+
+      widget.onContinue(UserRole.student);
+    } on FirebaseAuthException catch (error) {
+      await _rollback(user);
       if (!mounted) return;
 
       setState(() {
-        _errorMessage = e.code == 'permission-denied'
-            ? 'That student ID is already registered.'
-            : 'Account setup failed. Please try again.';
+        switch (error.code) {
+          case 'email-already-in-use':
+            _errorMessage = 'An account already exists with this email.';
+            break;
+          case 'invalid-email':
+            _errorMessage = 'Please enter a valid email address.';
+            break;
+          case 'weak-password':
+            _errorMessage = 'Your password must be at least 6 characters.';
+            break;
+          case 'network-request-failed':
+            _errorMessage = 'Check your internet connection and try again.';
+            break;
+          default:
+            _errorMessage = error.message ?? 'Unable to create your account.';
+        }
       });
-      return; // `finally` still turns off the loading spinner
+    } catch (_) {
+      await _rollback(user);
+      if (!mounted) return;
+      setState(() => _errorMessage = 'Account setup failed. Please try again.');
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
-
-    try {
-      await user.updateDisplayName(name);
-    } catch (_) {}
-
-    if (!mounted) return;
-
-    widget.onContinue(UserRole.student);
-  } on FirebaseAuthException catch (error) {
-    await _rollback(user);
-    if (!mounted) return;
-
-    setState(() {
-      switch (error.code) {
-        case 'email-already-in-use':
-          _errorMessage = 'An account already exists with this email.';
-          break;
-        case 'invalid-email':
-          _errorMessage = 'Please enter a valid email address.';
-          break;
-        case 'weak-password':
-          _errorMessage = 'Your password must be at least 6 characters.';
-          break;
-        case 'network-request-failed':
-          _errorMessage = 'Check your internet connection and try again.';
-          break;
-        default:
-          _errorMessage = error.message ?? 'Unable to create your account.';
-      }
-    });
-  } catch (_) {
-    await _rollback(user);
-    if (!mounted) return;
-    setState(() => _errorMessage = 'Account setup failed. Please try again.');
-  } finally {
-    if (mounted) setState(() => _loading = false);
   }
-}
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
