@@ -199,7 +199,7 @@ class LoanService {
         ),
       );
 
-      // ...and a damaged return adds its own Maintenance entry. Both get the
+      // ...and a damaged return adds its own maintenance entry. Both get the
       // same server timestamp, so the doc IDs (_1 / _2) break the tie and
       // put the maintenance entry on top, since it happens after the return.
       if (damaged) {
@@ -211,7 +211,7 @@ class LoanService {
             detail:
                 'Reported damaged on return • '
                 '${ActivityService.maskedStudent(loan.studentId)}',
-            status: 'Damaged',
+            status: 'In Maintenance',
             unitId: loan.unitId,
           ),
         );

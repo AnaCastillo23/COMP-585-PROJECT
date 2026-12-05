@@ -113,10 +113,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
     }
 
     return switch (_selectedIndex) {
-      0 => StaffDashboardScreen(
-        onOpenCheckouts: () => setState(() => _selectedIndex = 2),
-        userName: name,
-      ),
+      0 => StaffDashboardScreen(userName: name),
       1 => const ManageEquipmentScreen(),
       2 => const CheckoutsScreen(),
       _ => const StaffDashboardScreen(),

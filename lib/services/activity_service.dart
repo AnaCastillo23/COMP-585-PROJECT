@@ -41,7 +41,7 @@ class ActivityService {
         type: 'Maintenance',
         title: '$equipmentName $unitId',
         detail: description,
-        status: 'Needs attention',
+        status: 'In Maintenance',
         unitId: unitId,
       ),
     );

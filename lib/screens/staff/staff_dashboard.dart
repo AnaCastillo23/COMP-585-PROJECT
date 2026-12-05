@@ -12,20 +12,19 @@ import '../../services/equipment_service.dart';
 import '../../services/firestore_reservation_service.dart';
 import '../../services/loan_service.dart';
 import '../../services/reservation_service.dart';
+import 'checkout_screen.dart';
 import 'equipment_form_dialog.dart';
 
 class StaffDashboardScreen extends StatelessWidget {
   const StaffDashboardScreen({
     super.key,
     this.equipmentService,
-    this.onOpenCheckouts,
     this.userName = '',
     this.reservationService,
     this.activityService,
   });
 
   final EquipmentService? equipmentService;
-  final VoidCallback? onOpenCheckouts;
   final String userName;
   final ReservationService? reservationService;
   final ActivityService? activityService;
@@ -57,7 +56,6 @@ class StaffDashboardScreen extends StatelessWidget {
             reservationService:
                 reservationService ?? FirestoreReservationService.shared,
             activityService: activityService ?? ActivityService(),
-            onOpenCheckouts: onOpenCheckouts,
           ),
           const SizedBox(height: 28),
           const _ActivityList(),
@@ -141,7 +139,7 @@ class _StatsRowState extends State<_StatsRow> {
                   icon: Icons.event_outlined,
                 ),
                 _StaffStat(
-                  label: 'Maintenance',
+                  label: 'In Maintenance',
                   value: '$maintenance',
                   icon: Icons.build_outlined,
                 ),
@@ -193,20 +191,18 @@ class _StaffStat extends StatelessWidget {
 
 // ───────────────────────── Quick actions ─────────────────────────
 
-//_QuickActions widget builds the staff dashboard's quick actions section, which includes a featured action for scanning equipment and
-// four additional quick action tiles for finding students, viewing reservations, adding equipment, and reporting issues. The layout adapts to the available width, displaying the tiles in rows or columns as appropriate.
+// Builds the staff dashboard quick actions for checkout, returns, reservations,
+// equipment management, and issue reporting.
 class _QuickActions extends StatelessWidget {
   const _QuickActions({
     required this.service,
     required this.reservationService,
     required this.activityService,
-    required this.onOpenCheckouts,
   });
 
   final EquipmentService service;
   final ReservationService reservationService;
   final ActivityService activityService;
-  final VoidCallback? onOpenCheckouts;
 
   Future<void> _openIssueDialog(BuildContext context) async {
     final reported = await showDialog<bool>(
@@ -234,18 +230,16 @@ class _QuickActions extends StatelessWidget {
         // because the tiles use Expanded widgets, they will automatically adjust their width to fill the available space in each row.
         // this width will be divided between the two tiles after accounting for a 12 pixel gap.
         // otherwise, they are displayed in a single column stcaked vertically.
-        // The featured quick action for scanning equipment is always displayed at the top of the section.
+        // The featured checkout action is always displayed at the top.
         // each _QuickActionTile receives an icon, title, and description as parameters, which are used to build the tile's content.
         final isWide = constraints.maxWidth >= 620;
+        final loans = LoanService();
         final tiles = [
           _QuickActionTile(
-            icon: Icons.person_search_outlined,
-            title: 'Find student',
-            description: 'Look up a student or their loans',
-            onTap: () => showDialog<void>(
-              context: context,
-              builder: (_) => _StudentLookupDialog(loans: LoanService()),
-            ),
+            icon: Icons.assignment_return_outlined,
+            title: 'Return',
+            description: 'Return equipment by unit ID',
+            onTap: () => showQuickReturnFlow(context: context, loans: loans),
           ),
           _QuickActionTile(
             icon: Icons.event_outlined,
@@ -283,7 +277,12 @@ class _QuickActions extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-            _FeaturedQuickAction(onTap: onOpenCheckouts),
+            _FeaturedQuickAction(
+              icon: Icons.add_shopping_cart,
+              title: 'Start checkout',
+              description: 'Find a student by ID and check out equipment',
+              onTap: () => _startCheckout(context, loans),
+            ),
             const SizedBox(height: 12),
             if (isWide)
               Row(
@@ -309,18 +308,62 @@ class _QuickActions extends StatelessWidget {
                 children: [tiles[1], const SizedBox(height: 12), tiles[2]],
               ),
             if (!isWide) ...[const SizedBox(height: 12), tiles[3]],
+            const SizedBox(height: 12),
+            _FeaturedQuickAction(
+              icon: Icons.build_circle_outlined,
+              title: 'Take equipment off maintenance',
+              description: 'Mark a maintenance item as available',
+              onTap: () => _openMaintenanceDialog(context),
+            ),
           ],
         );
       },
     );
   }
+
+  Future<void> _startCheckout(BuildContext context, LoanService loans) async {
+    try {
+      final done = await showNewCheckoutDialog(
+        context: context,
+        equipmentService: service,
+        loans: loans,
+      );
+      if (done == true && context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Checkout created')));
+      }
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not start checkout: $error')),
+      );
+    }
+  }
+
+  Future<void> _openMaintenanceDialog(BuildContext context) async {
+    final updated = await showDialog<bool>(
+      context: context,
+      builder: (_) => _MaintenanceReleaseDialog(equipmentService: service),
+    );
+    if (updated != true || !context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Equipment marked available')));
+  }
 }
 
-// the scan equipment quick action tile is a featured action that is displayed at the top of the quick actions section of the staff dashboard.
-//It has a larger size than the other quick action tiles, and it includes an icon, title, and description.
+// The featured action is displayed above the smaller quick action tiles.
 class _FeaturedQuickAction extends StatelessWidget {
-  const _FeaturedQuickAction({this.onTap});
+  const _FeaturedQuickAction({
+    required this.icon,
+    required this.title,
+    required this.description,
+    this.onTap,
+  });
 
+  final IconData icon;
+  final String title;
+  final String description;
   final VoidCallback? onTap;
 
   @override
@@ -347,30 +390,29 @@ class _FeaturedQuickAction extends StatelessWidget {
                   color: AppColors.csunRed,
                   borderRadius: BorderRadius.circular(7),
                 ),
-                child: const Icon(
-                  Icons.qr_code_scanner,
-                  color: Colors.white,
-                  size: 24,
-                ),
+                child: Icon(icon, color: Colors.white, size: 24),
               ),
               const SizedBox(width: 12),
-              const Expanded(
+              Expanded(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Scan equipment',
-                      style: TextStyle(
+                      title,
+                      style: const TextStyle(
                         color: AppColors.ink,
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    SizedBox(height: 4),
+                    const SizedBox(height: 4),
                     Text(
-                      'Start a checkout or return',
-                      style: TextStyle(color: AppColors.muted, fontSize: 13),
+                      description,
+                      style: const TextStyle(
+                        color: AppColors.muted,
+                        fontSize: 13,
+                      ),
                     ),
                   ],
                 ),
@@ -566,6 +608,7 @@ class _ReservationsDialogState extends State<_ReservationsDialog> {
 }
 
 typedef _ReportableUnit = ({Equipment equipment, EquipmentUnit unit});
+typedef _MaintenanceUnit = ({Equipment equipment, EquipmentUnit unit});
 
 class _IssueReportDialog extends StatefulWidget {
   const _IssueReportDialog({
@@ -583,12 +626,13 @@ class _IssueReportDialog extends StatefulWidget {
 class _IssueReportDialogState extends State<_IssueReportDialog> {
   final _formKey = GlobalKey<FormState>();
   final _detailsController = TextEditingController();
-  final _equipmentIdFilterController = TextEditingController();
+  final _unitIdController = TextEditingController();
 
   late final Stream<List<Equipment>> _equipmentStream;
-  String? _selectedEquipmentId;
-  String? _selectedUnitId;
+  _ReportableUnit? _selectedUnit;
+  String? _searchError;
   String? _error;
+  bool _searched = false;
   bool _saving = false;
 
   @override
@@ -600,8 +644,25 @@ class _IssueReportDialogState extends State<_IssueReportDialog> {
   @override
   void dispose() {
     _detailsController.dispose();
-    _equipmentIdFilterController.dispose();
+    _unitIdController.dispose();
     super.dispose();
+  }
+
+  void _searchUnit(List<_ReportableUnit> units) {
+    final unitId = _unitIdController.text.trim().toLowerCase();
+    if (unitId.isEmpty) return;
+
+    final match = units
+        .where((option) => option.unit.id.toLowerCase() == unitId)
+        .firstOrNull;
+    setState(() {
+      _searched = true;
+      _selectedUnit = match;
+      _searchError = match == null
+          ? 'No reportable unit found for ${_unitIdController.text.trim()}.'
+          : null;
+      _error = null;
+    });
   }
 
   Future<void> _submit(_ReportableUnit unit) async {
@@ -643,36 +704,7 @@ class _IssueReportDialogState extends State<_IssueReportDialog> {
               if (unit.status != EquipmentStatus.maintenance)
                 (equipment: equipment, unit: unit),
         ];
-        final idFilter = _equipmentIdFilterController.text.trim().toLowerCase();
-        final filteredUnits = reportableUnits
-            .where(
-              (option) =>
-                  idFilter.isEmpty ||
-                  option.unit.id.toLowerCase().contains(idFilter),
-            )
-            .toList();
-        final equipmentOptions = <Equipment>[];
-        final seenEquipmentIds = <String>{};
-        for (final option in filteredUnits) {
-          if (seenEquipmentIds.add(option.equipment.id)) {
-            equipmentOptions.add(option.equipment);
-          }
-        }
-        equipmentOptions.sort((a, b) => a.name.compareTo(b.name));
-
-        final selectedEquipment = equipmentOptions
-            .where((equipment) => equipment.id == _selectedEquipmentId)
-            .firstOrNull;
-        final unitOptions = selectedEquipment == null
-            ? <_ReportableUnit>[]
-            : filteredUnits
-                  .where(
-                    (option) => option.equipment.id == selectedEquipment.id,
-                  )
-                  .toList();
-        final selectedUnit = unitOptions
-            .where((option) => option.unit.id == _selectedUnitId)
-            .firstOrNull;
+        final selectedUnit = _selectedUnit;
 
         return AlertDialog(
           backgroundColor: Colors.white,
@@ -696,95 +728,83 @@ class _IssueReportDialogState extends State<_IssueReportDialog> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        TextField(
-                          controller: _equipmentIdFilterController,
-                          decoration: const InputDecoration(
-                            labelText: 'Filter by Equipment ID',
-                            hintText: 'e.g. EQ-0001',
-                            prefixIcon: Icon(Icons.search),
-                          ),
-                          onChanged: (_) => setState(() {
-                            _selectedEquipmentId = null;
-                            _selectedUnitId = null;
-                          }),
-                        ),
-                        const SizedBox(height: 12),
-                        const Center(
-                          child: Text(
-                            'Or',
-                            style: TextStyle(
-                              color: AppColors.muted,
-                              fontWeight: FontWeight.w600,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _unitIdController,
+                                textCapitalization:
+                                    TextCapitalization.characters,
+                                textInputAction: TextInputAction.search,
+                                onSubmitted: (_) =>
+                                    _searchUnit(reportableUnits),
+                                decoration: const InputDecoration(
+                                  labelText: 'Equipment unit ID',
+                                  hintText: 'e.g. EQ-0001',
+                                  prefixIcon: Icon(Icons.search),
+                                ),
+                                onChanged: (_) => setState(() {
+                                  _selectedUnit = null;
+                                  _searched = false;
+                                  _searchError = null;
+                                  _error = null;
+                                }),
+                              ),
                             ),
-                          ),
+                            const SizedBox(width: 8),
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AppColors.csunRed,
+                              ),
+                              onPressed:
+                                  _saving ||
+                                      _unitIdController.text.trim().isEmpty
+                                  ? null
+                                  : () => _searchUnit(reportableUnits),
+                              child: const Text('Search'),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 12),
+                        if (_searched && _searchError != null) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            _searchError!,
+                            style: const TextStyle(color: AppColors.csunRed),
+                          ),
+                        ],
                         if (reportableUnits.isEmpty)
                           const Text(
                             'There are no equipment units available to report.',
                             style: TextStyle(color: AppColors.muted),
                           )
-                        else if (equipmentOptions.isEmpty)
-                          const Text(
-                            'No equipment matches that ID.',
-                            style: TextStyle(color: AppColors.muted),
-                          )
-                        else
-                          Column(
-                            children: [
-                              DropdownButtonFormField<String>(
-                                key: ValueKey(
-                                  'equipment-$_selectedEquipmentId',
+                        else if (selectedUnit != null)
+                          Container(
+                            width: double.infinity,
+                            margin: const EdgeInsets.only(top: 12),
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF7F8FA),
+                              border: Border.all(color: AppColors.border),
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  selectedUnit.equipment.name,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
-                                initialValue: selectedEquipment?.id,
-                                isExpanded: true,
-                                decoration: const InputDecoration(
-                                  labelText: 'Equipment name',
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Unit ID: ${selectedUnit.unit.id}',
+                                  style: const TextStyle(
+                                    color: AppColors.muted,
+                                  ),
                                 ),
-                                items: [
-                                  for (final equipment in equipmentOptions)
-                                    DropdownMenuItem(
-                                      value: equipment.id,
-                                      child: Text(
-                                        equipment.name,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                ],
-                                onChanged: _saving
-                                    ? null
-                                    : (equipmentId) => setState(() {
-                                        _selectedEquipmentId = equipmentId;
-                                        _selectedUnitId = null;
-                                      }),
-                                validator: (value) =>
-                                    value == null ? 'Select equipment.' : null,
-                              ),
-                              const SizedBox(height: 12),
-                              DropdownButtonFormField<String>(
-                                key: ValueKey('unit-$_selectedUnitId'),
-                                initialValue: selectedUnit?.unit.id,
-                                isExpanded: true,
-                                decoration: const InputDecoration(
-                                  labelText: 'Specific unit',
-                                ),
-                                items: [
-                                  for (final option in unitOptions)
-                                    DropdownMenuItem(
-                                      value: option.unit.id,
-                                      child: Text(option.unit.id),
-                                    ),
-                                ],
-                                onChanged: _saving || selectedEquipment == null
-                                    ? null
-                                    : (unitId) => setState(
-                                        () => _selectedUnitId = unitId,
-                                      ),
-                                validator: (value) => value == null
-                                    ? 'Select a specific unit.'
-                                    : null,
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         const SizedBox(height: 12),
                         TextFormField(
@@ -832,6 +852,228 @@ class _IssueReportDialogState extends State<_IssueReportDialog> {
                       ),
                     )
                   : const Text('Submit report'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _MaintenanceReleaseDialog extends StatefulWidget {
+  const _MaintenanceReleaseDialog({required this.equipmentService});
+
+  final EquipmentService equipmentService;
+
+  @override
+  State<_MaintenanceReleaseDialog> createState() =>
+      _MaintenanceReleaseDialogState();
+}
+
+class _MaintenanceReleaseDialogState extends State<_MaintenanceReleaseDialog> {
+  final _unitIdController = TextEditingController();
+
+  late final Stream<List<Equipment>> _equipmentStream;
+  _MaintenanceUnit? _selectedUnit;
+  String? _error;
+  bool _searched = false;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _equipmentStream = widget.equipmentService.watchEquipment();
+  }
+
+  @override
+  void dispose() {
+    _unitIdController.dispose();
+    super.dispose();
+  }
+
+  void _searchUnit(List<_MaintenanceUnit> units) {
+    final unitId = _unitIdController.text.trim().toLowerCase();
+    if (unitId.isEmpty) return;
+
+    final match = units
+        .where((option) => option.unit.id.toLowerCase() == unitId)
+        .firstOrNull;
+    setState(() {
+      _searched = true;
+      _selectedUnit = match;
+      _error = match == null
+          ? 'No item in maintenance found for '
+                '${_unitIdController.text.trim()}.'
+          : null;
+    });
+  }
+
+  Future<void> _markAvailable(_MaintenanceUnit unit) async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+
+    try {
+      await widget.equipmentService.setUnitStatus(
+        unit.unit.id,
+        EquipmentStatus.available,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = 'Could not update ${unit.unit.id}: $error';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = (MediaQuery.sizeOf(context).width - 72)
+        .clamp(0.0, 480.0)
+        .toDouble();
+
+    return StreamBuilder<List<Equipment>>(
+      stream: _equipmentStream,
+      builder: (context, snapshot) {
+        final maintenanceUnits = [
+          for (final equipment in snapshot.data ?? const <Equipment>[])
+            for (final unit in equipment.units)
+              if (unit.status == EquipmentStatus.maintenance)
+                (equipment: equipment, unit: unit),
+        ];
+        final selectedUnit = _selectedUnit;
+
+        return AlertDialog(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          title: const Text('Take equipment off maintenance'),
+          content: SizedBox(
+            width: width,
+            child: snapshot.hasError
+                ? Text(
+                    'Could not load equipment: ${snapshot.error}',
+                    style: const TextStyle(color: AppColors.csunRed),
+                  )
+                : !snapshot.hasData
+                ? const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _unitIdController,
+                              textCapitalization: TextCapitalization.characters,
+                              textInputAction: TextInputAction.search,
+                              onSubmitted: (_) => _searchUnit(maintenanceUnits),
+                              onChanged: (_) => setState(() {
+                                _selectedUnit = null;
+                                _searched = false;
+                                _error = null;
+                              }),
+                              decoration: const InputDecoration(
+                                labelText: 'Equipment unit ID',
+                                hintText: 'e.g. EQ-0001',
+                                prefixIcon: Icon(Icons.search),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppColors.csunRed,
+                            ),
+                            onPressed:
+                                _saving || _unitIdController.text.trim().isEmpty
+                                ? null
+                                : () => _searchUnit(maintenanceUnits),
+                            child: const Text('Search'),
+                          ),
+                        ],
+                      ),
+                      if (_searched && _error != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          _error!,
+                          style: const TextStyle(color: AppColors.csunRed),
+                        ),
+                      ],
+                      if (maintenanceUnits.isEmpty) ...[
+                        const SizedBox(height: 12),
+                        const Text(
+                          'There are no items currently in maintenance.',
+                          style: TextStyle(color: AppColors.muted),
+                        ),
+                      ] else if (selectedUnit != null)
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(top: 12),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF7F8FA),
+                            border: Border.all(color: AppColors.border),
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      selectedUnit.equipment.name,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const _ActivityPill(
+                                    label: 'In Maintenance',
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Unit ID: ${selectedUnit.unit.id}',
+                                style: const TextStyle(color: AppColors.muted),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: _saving ? null : () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: AppColors.csunRed),
+              onPressed: _saving || selectedUnit == null
+                  ? null
+                  : () => _markAvailable(selectedUnit),
+              child: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Mark available'),
             ),
           ],
         );
@@ -1393,8 +1635,7 @@ _ActivityEntry _toUi(ActivityEntry e) {
   final (fg, bg) = switch (status) {
     'Returned' => (const Color(0xFF247A4A), const Color(0xFFDDF3E5)),
     'Pickup pending' => (const Color(0xFFB36B00), const Color(0xFFFFEBCB)),
-    'Damaged' ||
-    'Needs attention' => (AppColors.csunRed, const Color(0xFFFFE0E4)),
+    'In Maintenance' => (AppColors.csunRed, const Color(0xFFFFE0E4)),
     'Checked out' => (const Color(0xFF1377C9), const Color(0xFFDCEEFF)),
     _ => (AppColors.muted, const Color(0xFFE9EDF2)),
   };
@@ -1475,8 +1716,7 @@ class _ActivityFilters extends StatelessWidget {
                   'Checked out',
                   'Returned',
                   'Pickup pending',
-                  'Damaged',
-                  'Needs attention',
+                  'In Maintenance',
                 ],
                 onChanged: onStatusChanged,
               ),
