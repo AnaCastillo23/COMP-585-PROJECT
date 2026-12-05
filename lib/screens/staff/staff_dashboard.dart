@@ -856,6 +856,7 @@ class _StudentLookupDialogState extends State<_StudentLookupDialog> {
   Stream<List<Loan>>? _studentLoans;
   String? _error;
   bool _searching = false;
+  bool _showReturnedLoans = false;
 
   @override
   void dispose() {
@@ -1010,6 +1011,28 @@ class _StudentLookupDialogState extends State<_StudentLookupDialog> {
                       ),
                     ),
                     const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Checkouts'),
+                          selected: !_showReturnedLoans,
+                          showCheckmark: false,
+                          onSelected: (_) {
+                            setState(() => _showReturnedLoans = false);
+                          },
+                        ),
+                        ChoiceChip(
+                          label: const Text('Returns'),
+                          selected: _showReturnedLoans,
+                          showCheckmark: false,
+                          onSelected: (_) {
+                            setState(() => _showReturnedLoans = true);
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
                     StreamBuilder<List<Loan>>(
                       stream: _studentLoans,
                       builder: (context, snapshot) {
@@ -1031,37 +1054,21 @@ class _StudentLookupDialogState extends State<_StudentLookupDialog> {
                         final returnedLoans = snapshot.data!
                             .where((loan) => !loan.isActive)
                             .toList();
+                        final displayedLoans = _showReturnedLoans
+                            ? returnedLoans
+                            : checkedOutLoans;
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              'Checked out',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            const SizedBox(height: 8),
-                            if (checkedOutLoans.isEmpty)
-                              const Text(
-                                'No items currently checked out.',
+                            if (displayedLoans.isEmpty)
+                              Text(
+                                _showReturnedLoans
+                                    ? 'No returned loans.'
+                                    : 'No items currently checked out.',
                                 style: TextStyle(color: AppColors.muted),
                               )
                             else
-                              for (final loan in checkedOutLoans) ...[
-                                _StudentLoanTile(loan: loan),
-                                const SizedBox(height: 8),
-                              ],
-                            const SizedBox(height: 12),
-                            Text(
-                              'Returned',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            const SizedBox(height: 8),
-                            if (returnedLoans.isEmpty)
-                              const Text(
-                                'No returned loans.',
-                                style: TextStyle(color: AppColors.muted),
-                              )
-                            else
-                              for (final loan in returnedLoans) ...[
+                              for (final loan in displayedLoans) ...[
                                 _StudentLoanTile(loan: loan),
                                 const SizedBox(height: 8),
                               ],
