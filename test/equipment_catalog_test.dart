@@ -4,6 +4,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('category filter pills do not show checkmarks', (tester) async {
+    final service = InMemoryReservationService();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EquipmentCatalogScreen(
+            reservationService: service,
+            studentUid: 'student-1',
+          ),
+        ),
+      ),
+    );
+
+    final filterChips = tester.widgetList<FilterChip>(find.byType(FilterChip));
+
+    expect(filterChips, isNotEmpty);
+    expect(filterChips.every((chip) => chip.showCheckmark == false), isTrue);
+    expect(filterChips.first.selected, isTrue);
+  });
+
   testWidgets('unavailable equipment can be added to the waitlist', (
     tester,
   ) async {

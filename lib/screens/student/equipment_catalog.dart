@@ -150,6 +150,7 @@ class _EquipmentCatalogScreenState extends State<EquipmentCatalogScreen> {
                       FilterChip(
                         label: Text(category),
                         selected: _category == category,
+                        showCheckmark: false,
                         onSelected: (_) {
                           setState(() => _category = category);
                         },

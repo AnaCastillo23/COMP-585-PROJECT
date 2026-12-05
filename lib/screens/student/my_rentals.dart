@@ -188,7 +188,7 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
         return SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
                 'My Rentals',

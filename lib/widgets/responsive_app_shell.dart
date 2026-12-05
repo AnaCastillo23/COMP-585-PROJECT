@@ -984,6 +984,7 @@ class _NotificationHistoryDialogState
                       FilterChip(
                         label: Text(filter),
                         selected: _selectedFilter == filter,
+                        showCheckmark: false,
                         onSelected: (_) => setState(() {
                           _selectedFilter = filter;
                         }),
@@ -1001,6 +1002,8 @@ class _NotificationHistoryDialogState
                         child: Text('No notifications match your filters.'),
                       )
                     : ListView.separated(
+                        primary: false,
+                        padding: EdgeInsets.zero,
                         itemCount: notifications.length,
                         separatorBuilder: (_, _) => const Divider(height: 1),
                         itemBuilder: (context, index) {

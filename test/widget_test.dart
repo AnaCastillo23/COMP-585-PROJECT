@@ -21,6 +21,20 @@ void main() {
     expect(find.text('Create an account'), findsOneWidget);
   });
 
+  testWidgets('staff sign-in screen covers student sign-up option', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const EquipmentRentalApp());
+
+    await tester.tap(find.text('Sign in as staff'));
+    await tester.pumpAndSettle();
+
+    final staffScaffold = tester
+        .widgetList<Scaffold>(find.byType(Scaffold))
+        .last;
+    expect(staffScaffold.backgroundColor, Colors.white);
+  });
+
   testWidgets('student dashboard renders at mobile width', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
