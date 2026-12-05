@@ -259,7 +259,7 @@ class _QuickActions extends StatelessWidget {
           _QuickActionTile(
             icon: Icons.build_outlined,
             title: 'Report issue',
-            description: 'Flag damaged equipment',
+            description: 'Flag  equipment as needing maintenance',
             onTap: () => _openIssueDialog(context),
           ),
         ];
@@ -1038,9 +1038,7 @@ class _MaintenanceReleaseDialogState extends State<_MaintenanceReleaseDialog> {
                                     ),
                                   ),
                                   const SizedBox(width: 8),
-                                  const _ActivityPill(
-                                    label: 'In Maintenance',
-                                  ),
+                                  const _ActivityPill(label: 'In Maintenance'),
                                 ],
                               ),
                               const SizedBox(height: 4),

@@ -385,7 +385,7 @@ class _QuickReturnDialogState extends State<_QuickReturnDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Quick return'),
+      title: const Text('Return equipment'),
       backgroundColor: Colors.white,
       surfaceTintColor: Colors.transparent,
       content: SizedBox(
