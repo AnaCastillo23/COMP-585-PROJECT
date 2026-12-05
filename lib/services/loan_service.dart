@@ -99,14 +99,16 @@ class LoanService {
             .toList();
       });
 
-  /// Needs a composite index (studentUid + checkedOutAt). Firestore logs a
-  /// link to create it the first time this runs.
+  /// Newest first. Sorting locally avoids requiring a composite index.
   Stream<List<Loan>> watchStudentLoans(String studentUid) => _db
       .collection('loans')
       .where('studentUid', isEqualTo: studentUid)
-      .orderBy('checkedOutAt', descending: true)
       .snapshots()
-      .map((s) => s.docs.map(Loan.fromDoc).toList());
+      .map((s) {
+        final loans = s.docs.map(Loan.fromDoc).toList()
+          ..sort((a, b) => b.checkedOutAt.compareTo(a.checkedOutAt));
+        return loans;
+      });
 
   /// Creates the loan and marks the unit unavailable in one transaction, so
   /// two staff members can't check out the same unit.
@@ -158,7 +160,7 @@ class LoanService {
         _db.collection('activity').doc(),
         ActivityService.record(
           type: 'Checkout',
-          title: '${item.name} ${unit.id} checked out',
+          title: '${item.name} ${unit.id}',
           detail:
               '${ActivityService.maskedStudent(student.studentId)}'
               ' • due ${ActivityService.shortDate(dueAt)}',
@@ -190,14 +192,14 @@ class LoanService {
         activity.doc('${loan.id}_1return'),
         ActivityService.record(
           type: 'Return',
-          title: '${loan.equipmentName} ${loan.unitId} returned',
+          title: '${loan.equipmentName} ${loan.unitId}',
           detail: ActivityService.maskedStudent(loan.studentId),
-          status: 'Completed',
+          status: 'Returned',
           unitId: loan.unitId,
         ),
       );
 
-      // ...and a damaged return adds its own Maintenance entry. Both get the
+      // ...and a damaged return adds its own maintenance entry. Both get the
       // same server timestamp, so the doc IDs (_1 / _2) break the tie and
       // put the maintenance entry on top, since it happens after the return.
       if (damaged) {
@@ -205,11 +207,11 @@ class LoanService {
           activity.doc('${loan.id}_2maintenance'),
           ActivityService.record(
             type: 'Maintenance',
-            title: '${loan.equipmentName} ${loan.unitId} sent to maintenance',
+            title: '${loan.equipmentName} ${loan.unitId}',
             detail:
                 'Reported damaged on return • '
                 '${ActivityService.maskedStudent(loan.studentId)}',
-            status: 'Damaged',
+            status: 'In Maintenance',
             unitId: loan.unitId,
           ),
         );

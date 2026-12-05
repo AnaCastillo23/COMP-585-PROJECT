@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../core/theme/app_theme.dart';
+import '../models/loan.dart';
 import '../models/user_role.dart';
 import '../screens/profile_screen.dart';
 import '../screens/staff/staff_dashboard.dart';
@@ -16,6 +17,7 @@ import '../screens/staff/manage_equipment_screen.dart';
 import '../screens/staff/checkout_screen.dart';
 import '../services/equipment_service.dart';
 import '../services/firestore_reservation_service.dart';
+import '../services/loan_service.dart';
 
 class ResponsiveAppShell extends StatefulWidget {
   const ResponsiveAppShell({
@@ -33,6 +35,8 @@ class ResponsiveAppShell extends StatefulWidget {
 
 class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
   late UserRole _role;
+  late String _studentUid;
+  late Stream<List<Loan>> _studentLoanStream;
   Stream<DocumentSnapshot<Map<String, dynamic>>>? _userStream;
   int _selectedIndex = 0;
   bool _showProfile = false;
@@ -44,6 +48,10 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
     _role = widget.initialRole;
 
     final user = FirebaseAuth.instance.currentUser;
+    _studentUid = user?.uid ?? 'prototype-student';
+    _studentLoanStream = user == null
+        ? const Stream<List<Loan>>.empty()
+        : LoanService().watchStudentLoans(user.uid);
     if (user != null) {
       _userStream = FirebaseFirestore.instance
           .collection('users')
@@ -55,7 +63,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
   List<_Destination> get _destinations => _role == UserRole.student
       ? const [
           _Destination('Dashboard', Icons.dashboard_outlined, Icons.dashboard),
-          _Destination('Browse', Icons.grid_view_outlined, Icons.grid_view),
+          _Destination('Browse', Icons.search, Icons.search),
           _Destination(
             'My Rentals',
             Icons.assignment_outlined,
@@ -70,13 +78,13 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
             Icons.inventory_2,
           ),
           _Destination(
-            'Checkouts',
+            'Checkouts / Returns',
             Icons.qr_code_scanner,
             Icons.qr_code_scanner,
           ),
         ];
 
-  Widget get _selectedScreen {
+  Widget _selectedScreen(String name) {
     if (_showProfile) {
       return ProfileScreen(role: _role);
     }
@@ -86,22 +94,26 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
         0 => StudentDashboardScreen(
           onBrowseAll: () => setState(() => _selectedIndex = 1),
           reservationService: FirestoreReservationService.shared,
+          studentUid: _studentUid,
+          loanStream: _studentLoanStream,
+          userName: name,
         ),
         1 => EquipmentCatalogScreen(
-          studentUid: FirebaseAuth.instance.currentUser?.uid ?? 'prototype-student',
+          studentUid: _studentUid,
           equipmentService: FirestoreEquipmentService(),
           reservationService: FirestoreReservationService.shared,
         ),
         2 => MyRentalsScreen(
-           studentUid: FirebaseAuth.instance.currentUser?.uid ?? 'prototype-student',
-           reservationService: FirestoreReservationService.shared,
+          studentUid: _studentUid,
+          loanStream: _studentLoanStream,
+          reservationService: FirestoreReservationService.shared,
         ),
         _ => const StudentDashboardScreen(onBrowseAll: _noop),
       };
     }
 
     return switch (_selectedIndex) {
-      0 => const StaffDashboardScreen(),
+      0 => StaffDashboardScreen(userName: name),
       1 => const ManageEquipmentScreen(),
       2 => const CheckoutsScreen(),
       _ => const StaffDashboardScreen(),
@@ -110,23 +122,13 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
 
   static void _noop() {}
 
-  void _switchRole() {
-    setState(() {
-      _role = _role == UserRole.student ? UserRole.staff : UserRole.student;
-      _selectedIndex = 0;
-      _showProfile = false;
-    });
-  }
-
   Future<void> _signOut() async {
     await FirebaseAuth.instance.signOut();
     widget.onSignOut();
   }
 
   void _handleAccountAction(String action) {
-    if (action == 'switch-role') {
-      _switchRole();
-    } else if (action == 'profile') {
+    if (action == 'profile') {
       setState(() => _showProfile = true);
     } else if (action == 'sign-out') {
       _signOut();
@@ -206,10 +208,13 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: _userStream,
       builder: (context, snapshot) {
-        final name =
-            (snapshot.data?.data()?['name'] as String?) ??
-            FirebaseAuth.instance.currentUser?.displayName ??
-            'User';
+        final profileName = snapshot.data?.data()?['name'];
+        final authName = FirebaseAuth.instance.currentUser?.displayName;
+        final name = profileName is String && profileName.trim().isNotEmpty
+            ? profileName.trim()
+            : authName != null && authName.trim().isNotEmpty
+            ? authName.trim()
+            : 'User';
         return LayoutBuilder(
           builder: (context, constraints) {
             final desktop = constraints.maxWidth >= 900;
@@ -247,7 +252,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
                       onAccountAction: _handleAccountAction,
                       onNotificationsTap: _toggleNotifications,
                     ),
-                    Expanded(child: _selectedScreen),
+                    Expanded(child: _selectedScreen(name)),
                   ],
                 ),
                 Positioned.fill(
@@ -328,15 +333,10 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
             icon: const Icon(Icons.notifications_none),
           ),
           PopupMenuButton<String>(
+            offset: const Offset(0, 56),
             onSelected: _handleAccountAction,
             color: Colors.white,
             itemBuilder: (context) => [
-              PopupMenuItem(
-                value: 'switch-role',
-                child: Text(
-                  'Switch to ${_role == UserRole.student ? 'staff' : 'student'} view', // this controls switching between users
-                ),
-              ),
               // Add a menu item for the user's profile
               const PopupMenuItem(
                 value: 'profile',
@@ -378,7 +378,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
           ),
         ],
       ),
-      body: Stack(clipBehavior: Clip.none, children: [_selectedScreen]),
+      body: Stack(clipBehavior: Clip.none, children: [_selectedScreen(name)]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedIndex,
         onDestinationSelected: (index) => setState(() {
@@ -517,7 +517,7 @@ class _SidebarItem extends StatelessWidget {
   }
 }
 
-class _TopBar extends StatelessWidget {
+class _TopBar extends StatefulWidget {
   const _TopBar({
     required this.role,
     required this.name,
@@ -529,6 +529,13 @@ class _TopBar extends StatelessWidget {
   final String name;
   final ValueChanged<String> onAccountAction;
   final VoidCallback onNotificationsTap;
+
+  @override
+  State<_TopBar> createState() => _TopBarState();
+}
+
+class _TopBarState extends State<_TopBar> {
+  bool _accountMenuOpen = false;
 
   @override
   Widget build(BuildContext context) {
@@ -543,21 +550,21 @@ class _TopBar extends StatelessWidget {
         children: [
           const Spacer(),
           IconButton(
-            onPressed: onNotificationsTap,
+            onPressed: widget.onNotificationsTap,
             tooltip: 'Notifications',
             icon: const Icon(Icons.notifications_none),
           ),
           const SizedBox(width: 8),
           PopupMenuButton<String>(
-            onSelected: onAccountAction,
+            offset: const Offset(0, 56),
+            onOpened: () => setState(() => _accountMenuOpen = true),
+            onCanceled: () => setState(() => _accountMenuOpen = false),
+            onSelected: (action) {
+              setState(() => _accountMenuOpen = false);
+              widget.onAccountAction(action);
+            },
             color: Colors.white,
             itemBuilder: (context) => [
-              PopupMenuItem(
-                value: 'switch-role',
-                child: Text(
-                  'Switch to ${role == UserRole.student ? 'staff' : 'student'} view',
-                ),
-              ),
               const PopupMenuItem(
                 value: 'profile',
                 child: Row(
@@ -585,7 +592,7 @@ class _TopBar extends StatelessWidget {
                   backgroundColor: AppColors.csunRed,
                   foregroundColor: Colors.white,
                   child: Text(
-                    initialsFor(name),
+                    initialsFor(widget.name),
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                   ),
                 ),
@@ -595,11 +602,11 @@ class _TopBar extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      shortName(name),
+                      shortName(widget.name),
                       style: TextStyle(fontWeight: FontWeight.w600),
                     ),
                     Text(
-                      role.label,
+                      widget.role.label,
                       style: const TextStyle(
                         color: AppColors.muted,
                         fontSize: 12,
@@ -608,7 +615,12 @@ class _TopBar extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(width: 4),
-                const Icon(Icons.arrow_drop_down),
+                AnimatedRotation(
+                  turns: _accountMenuOpen ? 0.5 : 0,
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeInOut,
+                  child: const Icon(Icons.arrow_drop_down),
+                ),
               ],
             ),
           ),

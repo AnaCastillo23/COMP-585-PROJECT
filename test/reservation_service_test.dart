@@ -26,6 +26,27 @@ void main() {
     );
   });
 
+  test('returns all reservations ordered by pickup deadline', () async {
+    var currentTime = DateTime.utc(2026, 10, 23, 12);
+    final service = InMemoryReservationService(clock: () => currentTime);
+
+    final first = await service.createReservation(
+      studentUid: 'student-1',
+      equipmentId: 'camera-1',
+      equipmentName: 'Camera',
+    );
+    currentTime = currentTime.add(const Duration(hours: 1));
+    final second = await service.createReservation(
+      studentUid: 'student-2',
+      equipmentId: 'recorder-1',
+      equipmentName: 'Recorder',
+    );
+
+    final reservations = await service.getAllReservations();
+
+    expect(reservations, [first, second]);
+  });
+
   test('prevents duplicate active reservations', () async {
     final currentTime = DateTime.utc(2026, 10, 23, 12);
     final service = InMemoryReservationService(clock: () => currentTime);

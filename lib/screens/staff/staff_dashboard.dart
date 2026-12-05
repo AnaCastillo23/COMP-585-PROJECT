@@ -1,22 +1,38 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../models/activity_entry.dart';
 import '../../models/equipment.dart';
 import '../../models/loan.dart';
+import '../../models/reservation.dart';
 import '../../services/activity_service.dart';
 import '../../services/equipment_service.dart';
+import '../../services/firestore_reservation_service.dart';
 import '../../services/loan_service.dart';
+import '../../services/reservation_service.dart';
+import 'checkout_screen.dart';
 import 'equipment_form_dialog.dart';
 
 class StaffDashboardScreen extends StatelessWidget {
-  const StaffDashboardScreen({super.key, this.equipmentService});
+  const StaffDashboardScreen({
+    super.key,
+    this.equipmentService,
+    this.userName = '',
+    this.reservationService,
+    this.activityService,
+  });
 
   final EquipmentService? equipmentService;
+  final String userName;
+  final ReservationService? reservationService;
+  final ActivityService? activityService;
 
   @override
   Widget build(BuildContext context) {
     final service = equipmentService ?? FirestoreEquipmentService();
+    final userName = this.userName.trim();
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
@@ -24,7 +40,7 @@ class StaffDashboardScreen extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Staff Dashboard',
+            userName.isEmpty ? 'Staff Dashboard' : 'Welcome back, $userName',
             style: Theme.of(context).textTheme.headlineMedium,
           ),
           const SizedBox(height: 6),
@@ -35,7 +51,12 @@ class StaffDashboardScreen extends StatelessWidget {
           const SizedBox(height: 22),
           _StatsRow(service: service),
           const SizedBox(height: 28),
-          _QuickActions(service: service),
+          _QuickActions(
+            service: service,
+            reservationService:
+                reservationService ?? FirestoreReservationService.shared,
+            activityService: activityService ?? ActivityService(),
+          ),
           const SizedBox(height: 28),
           const _ActivityList(),
         ],
@@ -118,7 +139,7 @@ class _StatsRowState extends State<_StatsRow> {
                   icon: Icons.event_outlined,
                 ),
                 _StaffStat(
-                  label: 'Maintenance',
+                  label: 'In Maintenance',
                   value: '$maintenance',
                   icon: Icons.build_outlined,
                 ),
@@ -170,12 +191,34 @@ class _StaffStat extends StatelessWidget {
 
 // ───────────────────────── Quick actions ─────────────────────────
 
-//_QuickActions widget builds the staff dashboard's quick actions section, which includes a featured action for scanning equipment and
-// four additional quick action tiles for finding students, viewing reservations, adding equipment, and reporting issues. The layout adapts to the available width, displaying the tiles in rows or columns as appropriate.
+// Builds the staff dashboard quick actions for checkout, returns, reservations,
+// equipment management, and issue reporting.
 class _QuickActions extends StatelessWidget {
-  const _QuickActions({required this.service});
+  const _QuickActions({
+    required this.service,
+    required this.reservationService,
+    required this.activityService,
+  });
 
   final EquipmentService service;
+  final ReservationService reservationService;
+  final ActivityService activityService;
+
+  Future<void> _openIssueDialog(BuildContext context) async {
+    final reported = await showDialog<bool>(
+      context: context,
+      builder: (_) => _IssueReportDialog(
+        equipmentService: service,
+        activityService: activityService,
+      ),
+    );
+    if (reported != true || !context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Issue reported and equipment flagged for maintenance.'),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -187,19 +230,25 @@ class _QuickActions extends StatelessWidget {
         // because the tiles use Expanded widgets, they will automatically adjust their width to fill the available space in each row.
         // this width will be divided between the two tiles after accounting for a 12 pixel gap.
         // otherwise, they are displayed in a single column stcaked vertically.
-        // The featured quick action for scanning equipment is always displayed at the top of the section.
+        // The featured checkout action is always displayed at the top.
         // each _QuickActionTile receives an icon, title, and description as parameters, which are used to build the tile's content.
         final isWide = constraints.maxWidth >= 620;
+        final loans = LoanService();
         final tiles = [
-          const _QuickActionTile(
-            icon: Icons.person_search_outlined,
-            title: 'Find student',
-            description: 'Look up a student or their loans',
+          _QuickActionTile(
+            icon: Icons.assignment_return_outlined,
+            title: 'Return',
+            description: 'Return equipment by unit ID',
+            onTap: () => showQuickReturnFlow(context: context, loans: loans),
           ),
-          const _QuickActionTile(
+          _QuickActionTile(
             icon: Icons.event_outlined,
             title: 'Reservations',
             description: 'View upcoming pickups',
+            onTap: () => showDialog<void>(
+              context: context,
+              builder: (_) => _ReservationsDialog(service: reservationService),
+            ),
           ),
           _QuickActionTile(
             icon: Icons.add_box_outlined,
@@ -207,10 +256,11 @@ class _QuickActions extends StatelessWidget {
             description: 'Register a new asset',
             onTap: () => showEquipmentFormDialog(context, service),
           ),
-          const _QuickActionTile(
+          _QuickActionTile(
             icon: Icons.build_outlined,
             title: 'Report issue',
             description: 'Flag damaged equipment',
+            onTap: () => _openIssueDialog(context),
           ),
         ];
 
@@ -227,7 +277,12 @@ class _QuickActions extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-            const _FeaturedQuickAction(),
+            _FeaturedQuickAction(
+              icon: Icons.add_shopping_cart,
+              title: 'Start checkout',
+              description: 'Find a student by ID and check out equipment',
+              onTap: () => _startCheckout(context, loans),
+            ),
             const SizedBox(height: 12),
             if (isWide)
               Row(
@@ -253,68 +308,119 @@ class _QuickActions extends StatelessWidget {
                 children: [tiles[1], const SizedBox(height: 12), tiles[2]],
               ),
             if (!isWide) ...[const SizedBox(height: 12), tiles[3]],
+            const SizedBox(height: 12),
+            _FeaturedQuickAction(
+              icon: Icons.build_circle_outlined,
+              title: 'Take equipment off maintenance',
+              description: 'Mark a maintenance item as available',
+              onTap: () => _openMaintenanceDialog(context),
+            ),
           ],
         );
       },
     );
   }
+
+  Future<void> _startCheckout(BuildContext context, LoanService loans) async {
+    try {
+      final done = await showNewCheckoutDialog(
+        context: context,
+        equipmentService: service,
+        loans: loans,
+      );
+      if (done == true && context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Checkout created')));
+      }
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not start checkout: $error')),
+      );
+    }
+  }
+
+  Future<void> _openMaintenanceDialog(BuildContext context) async {
+    final updated = await showDialog<bool>(
+      context: context,
+      builder: (_) => _MaintenanceReleaseDialog(equipmentService: service),
+    );
+    if (updated != true || !context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Equipment marked available')));
+  }
 }
 
-// the scan equipment quick action tile is a featured action that is displayed at the top of the quick actions section of the staff dashboard.
-//It has a larger size than the other quick action tiles, and it includes an icon, title, and description.
+// The featured action is displayed above the smaller quick action tiles.
 class _FeaturedQuickAction extends StatelessWidget {
-  const _FeaturedQuickAction();
+  const _FeaturedQuickAction({
+    required this.icon,
+    required this.title,
+    required this.description,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String description;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      constraints: const BoxConstraints(minHeight: 74),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.border),
+    return Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
+        side: const BorderSide(color: AppColors.border),
       ),
-      child: Row(
-        children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              color: AppColors.csunRed,
-              borderRadius: BorderRadius.circular(7),
-            ),
-            child: const Icon(
-              Icons.qr_code_scanner,
-              color: Colors.white,
-              size: 24,
-            ),
-          ),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Scan equipment',
-                  style: TextStyle(
-                    color: AppColors.ink,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          width: double.infinity,
+          constraints: const BoxConstraints(minHeight: 74),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: AppColors.csunRed,
+                  borderRadius: BorderRadius.circular(7),
                 ),
-                SizedBox(height: 4),
-                Text(
-                  'Start a checkout or return',
-                  style: TextStyle(color: AppColors.muted, fontSize: 13),
+                child: Icon(icon, color: Colors.white, size: 24),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        color: AppColors.ink,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      description,
+                      style: const TextStyle(
+                        color: AppColors.muted,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+              const Icon(Icons.chevron_right, color: AppColors.muted),
+            ],
           ),
-          const Icon(Icons.chevron_right, color: AppColors.muted),
-        ],
+        ),
       ),
     );
   }
@@ -375,6 +481,931 @@ class _QuickActionTile extends StatelessWidget {
   }
 }
 
+class _ReservationsDialog extends StatefulWidget {
+  const _ReservationsDialog({required this.service});
+
+  final ReservationService service;
+
+  @override
+  State<_ReservationsDialog> createState() => _ReservationsDialogState();
+}
+
+class _ReservationsDialogState extends State<_ReservationsDialog> {
+  bool _loading = true;
+  Object? _error;
+  List<Reservation> _reservations = [];
+
+  @override
+  void initState() {
+    super.initState();
+    widget.service.addListener(_reload);
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    widget.service.removeListener(_reload);
+    super.dispose();
+  }
+
+  void _reload() => unawaited(_load());
+
+  Future<void> _load() async {
+    try {
+      final reservations = await widget.service.getAllReservations();
+      final now = DateTime.now();
+      final upcoming =
+          reservations
+              .where(
+                (reservation) =>
+                    reservation.status == ReservationStatus.pendingPickup &&
+                    !reservation.isExpiredAt(now),
+              )
+              .toList()
+            ..sort((a, b) => a.pickupDeadline.compareTo(b.pickupDeadline));
+
+      if (!mounted) return;
+      setState(() {
+        _reservations = upcoming;
+        _loading = false;
+        _error = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = error;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = (MediaQuery.sizeOf(context).width - 72)
+        .clamp(0.0, 560.0)
+        .toDouble();
+
+    return AlertDialog(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      title: const Text('Upcoming reservations'),
+      content: SizedBox(
+        width: width,
+        height: 320,
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+            ? Center(
+                child: Text(
+                  'Could not load reservations: $_error',
+                  style: const TextStyle(color: AppColors.csunRed),
+                ),
+              )
+            : _reservations.isEmpty
+            ? const Center(
+                child: Text(
+                  'There are no upcoming pickups.',
+                  style: TextStyle(color: AppColors.muted),
+                ),
+              )
+            : ListView.separated(
+                itemCount: _reservations.length,
+                separatorBuilder: (context, index) => const Divider(height: 1),
+                itemBuilder: (context, index) {
+                  final reservation = _reservations[index];
+                  final localizations = MaterialLocalizations.of(context);
+                  final pickupDate = localizations.formatMediumDate(
+                    reservation.pickupDeadline,
+                  );
+                  final pickupTime = localizations.formatTimeOfDay(
+                    TimeOfDay.fromDateTime(reservation.pickupDeadline),
+                  );
+
+                  return ListTile(
+                    leading: const Icon(
+                      Icons.event_outlined,
+                      color: AppColors.csunRed,
+                    ),
+                    title: Text(reservation.equipmentName),
+                    subtitle: Text(
+                      '${reservation.id}\nPickup by $pickupDate at $pickupTime',
+                    ),
+                    isThreeLine: true,
+                  );
+                },
+              ),
+      ),
+      actions: [
+        if (_error != null)
+          TextButton(onPressed: _load, child: const Text('Retry')),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    );
+  }
+}
+
+typedef _ReportableUnit = ({Equipment equipment, EquipmentUnit unit});
+typedef _MaintenanceUnit = ({Equipment equipment, EquipmentUnit unit});
+
+class _IssueReportDialog extends StatefulWidget {
+  const _IssueReportDialog({
+    required this.equipmentService,
+    required this.activityService,
+  });
+
+  final EquipmentService equipmentService;
+  final ActivityService activityService;
+
+  @override
+  State<_IssueReportDialog> createState() => _IssueReportDialogState();
+}
+
+class _IssueReportDialogState extends State<_IssueReportDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _detailsController = TextEditingController();
+  final _unitIdController = TextEditingController();
+
+  late final Stream<List<Equipment>> _equipmentStream;
+  _ReportableUnit? _selectedUnit;
+  String? _searchError;
+  String? _error;
+  bool _searched = false;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _equipmentStream = widget.equipmentService.watchEquipment();
+  }
+
+  @override
+  void dispose() {
+    _detailsController.dispose();
+    _unitIdController.dispose();
+    super.dispose();
+  }
+
+  void _searchUnit(List<_ReportableUnit> units) {
+    final unitId = _unitIdController.text.trim().toLowerCase();
+    if (unitId.isEmpty) return;
+
+    final match = units
+        .where((option) => option.unit.id.toLowerCase() == unitId)
+        .firstOrNull;
+    setState(() {
+      _searched = true;
+      _selectedUnit = match;
+      _searchError = match == null
+          ? 'No reportable unit found for ${_unitIdController.text.trim()}.'
+          : null;
+      _error = null;
+    });
+  }
+
+  Future<void> _submit(_ReportableUnit unit) async {
+    if (_formKey.currentState?.validate() != true) return;
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+
+    try {
+      await widget.activityService.reportMaintenanceIssue(
+        unitId: unit.unit.id,
+        equipmentName: unit.equipment.name,
+        details: _detailsController.text,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not report issue: $error');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = (MediaQuery.sizeOf(context).width - 72)
+        .clamp(0.0, 560.0)
+        .toDouble();
+
+    return StreamBuilder<List<Equipment>>(
+      stream: _equipmentStream,
+      builder: (context, snapshot) {
+        final reportableUnits = [
+          for (final equipment in snapshot.data ?? const <Equipment>[])
+            for (final unit in equipment.units)
+              if (unit.status != EquipmentStatus.maintenance)
+                (equipment: equipment, unit: unit),
+        ];
+        final selectedUnit = _selectedUnit;
+
+        return AlertDialog(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          title: const Text('Report an equipment issue'),
+          content: SizedBox(
+            width: width,
+            child: snapshot.hasError
+                ? Text(
+                    'Could not load equipment: ${snapshot.error}',
+                    style: const TextStyle(color: AppColors.csunRed),
+                  )
+                : !snapshot.hasData
+                ? const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                : Form(
+                    key: _formKey,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _unitIdController,
+                                textCapitalization:
+                                    TextCapitalization.characters,
+                                textInputAction: TextInputAction.search,
+                                onSubmitted: (_) =>
+                                    _searchUnit(reportableUnits),
+                                decoration: const InputDecoration(
+                                  labelText: 'Equipment unit ID',
+                                  hintText: 'e.g. EQ-0001',
+                                  prefixIcon: Icon(Icons.search),
+                                ),
+                                onChanged: (_) => setState(() {
+                                  _selectedUnit = null;
+                                  _searched = false;
+                                  _searchError = null;
+                                  _error = null;
+                                }),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AppColors.csunRed,
+                              ),
+                              onPressed:
+                                  _saving ||
+                                      _unitIdController.text.trim().isEmpty
+                                  ? null
+                                  : () => _searchUnit(reportableUnits),
+                              child: const Text('Search'),
+                            ),
+                          ],
+                        ),
+                        if (_searched && _searchError != null) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            _searchError!,
+                            style: const TextStyle(color: AppColors.csunRed),
+                          ),
+                        ],
+                        if (reportableUnits.isEmpty)
+                          const Text(
+                            'There are no equipment units available to report.',
+                            style: TextStyle(color: AppColors.muted),
+                          )
+                        else if (selectedUnit != null)
+                          Container(
+                            width: double.infinity,
+                            margin: const EdgeInsets.only(top: 12),
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF7F8FA),
+                              border: Border.all(color: AppColors.border),
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  selectedUnit.equipment.name,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Unit ID: ${selectedUnit.unit.id}',
+                                  style: const TextStyle(
+                                    color: AppColors.muted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _detailsController,
+                          minLines: 3,
+                          maxLines: 5,
+                          maxLength: 500,
+                          decoration: const InputDecoration(
+                            labelText: 'Describe the issue',
+                            alignLabelWithHint: true,
+                            border: OutlineInputBorder(),
+                          ),
+                          validator: (value) =>
+                              value == null || value.trim().isEmpty
+                              ? 'Enter a description of the issue.'
+                              : null,
+                        ),
+                        if (_error != null) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            _error!,
+                            style: const TextStyle(color: AppColors.csunRed),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: _saving ? null : () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: _saving || selectedUnit == null
+                  ? null
+                  : () => _submit(selectedUnit),
+              child: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Submit report'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _MaintenanceReleaseDialog extends StatefulWidget {
+  const _MaintenanceReleaseDialog({required this.equipmentService});
+
+  final EquipmentService equipmentService;
+
+  @override
+  State<_MaintenanceReleaseDialog> createState() =>
+      _MaintenanceReleaseDialogState();
+}
+
+class _MaintenanceReleaseDialogState extends State<_MaintenanceReleaseDialog> {
+  final _unitIdController = TextEditingController();
+
+  late final Stream<List<Equipment>> _equipmentStream;
+  _MaintenanceUnit? _selectedUnit;
+  String? _error;
+  bool _searched = false;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _equipmentStream = widget.equipmentService.watchEquipment();
+  }
+
+  @override
+  void dispose() {
+    _unitIdController.dispose();
+    super.dispose();
+  }
+
+  void _searchUnit(List<_MaintenanceUnit> units) {
+    final unitId = _unitIdController.text.trim().toLowerCase();
+    if (unitId.isEmpty) return;
+
+    final match = units
+        .where((option) => option.unit.id.toLowerCase() == unitId)
+        .firstOrNull;
+    setState(() {
+      _searched = true;
+      _selectedUnit = match;
+      _error = match == null
+          ? 'No item in maintenance found for '
+                '${_unitIdController.text.trim()}.'
+          : null;
+    });
+  }
+
+  Future<void> _markAvailable(_MaintenanceUnit unit) async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+
+    try {
+      await widget.equipmentService.setUnitStatus(
+        unit.unit.id,
+        EquipmentStatus.available,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = 'Could not update ${unit.unit.id}: $error';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = (MediaQuery.sizeOf(context).width - 72)
+        .clamp(0.0, 480.0)
+        .toDouble();
+
+    return StreamBuilder<List<Equipment>>(
+      stream: _equipmentStream,
+      builder: (context, snapshot) {
+        final maintenanceUnits = [
+          for (final equipment in snapshot.data ?? const <Equipment>[])
+            for (final unit in equipment.units)
+              if (unit.status == EquipmentStatus.maintenance)
+                (equipment: equipment, unit: unit),
+        ];
+        final selectedUnit = _selectedUnit;
+
+        return AlertDialog(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          title: const Text('Take equipment off maintenance'),
+          content: SizedBox(
+            width: width,
+            child: snapshot.hasError
+                ? Text(
+                    'Could not load equipment: ${snapshot.error}',
+                    style: const TextStyle(color: AppColors.csunRed),
+                  )
+                : !snapshot.hasData
+                ? const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _unitIdController,
+                              textCapitalization: TextCapitalization.characters,
+                              textInputAction: TextInputAction.search,
+                              onSubmitted: (_) => _searchUnit(maintenanceUnits),
+                              onChanged: (_) => setState(() {
+                                _selectedUnit = null;
+                                _searched = false;
+                                _error = null;
+                              }),
+                              decoration: const InputDecoration(
+                                labelText: 'Equipment unit ID',
+                                hintText: 'e.g. EQ-0001',
+                                prefixIcon: Icon(Icons.search),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppColors.csunRed,
+                            ),
+                            onPressed:
+                                _saving || _unitIdController.text.trim().isEmpty
+                                ? null
+                                : () => _searchUnit(maintenanceUnits),
+                            child: const Text('Search'),
+                          ),
+                        ],
+                      ),
+                      if (_searched && _error != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          _error!,
+                          style: const TextStyle(color: AppColors.csunRed),
+                        ),
+                      ],
+                      if (maintenanceUnits.isEmpty) ...[
+                        const SizedBox(height: 12),
+                        const Text(
+                          'There are no items currently in maintenance.',
+                          style: TextStyle(color: AppColors.muted),
+                        ),
+                      ] else if (selectedUnit != null)
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(top: 12),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF7F8FA),
+                            border: Border.all(color: AppColors.border),
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      selectedUnit.equipment.name,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const _ActivityPill(
+                                    label: 'In Maintenance',
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Unit ID: ${selectedUnit.unit.id}',
+                                style: const TextStyle(color: AppColors.muted),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: _saving ? null : () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: AppColors.csunRed),
+              onPressed: _saving || selectedUnit == null
+                  ? null
+                  : () => _markAvailable(selectedUnit),
+              child: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Mark available'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _StudentLookupDialog extends StatefulWidget {
+  const _StudentLookupDialog({required this.loans});
+
+  final LoanService loans;
+
+  @override
+  State<_StudentLookupDialog> createState() => _StudentLookupDialogState();
+}
+
+class _StudentLookupDialogState extends State<_StudentLookupDialog> {
+  final _idController = TextEditingController();
+
+  StudentInfo? _student;
+  Stream<List<Loan>>? _studentLoans;
+  String? _error;
+  bool _searching = false;
+  bool _showReturnedLoans = false;
+
+  @override
+  void dispose() {
+    _idController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _findStudent() async {
+    final id = _idController.text.trim();
+    if (!RegExp(r'^[0-9]{9}$').hasMatch(id)) {
+      setState(() => _error = 'Enter a 9-digit student ID.');
+      return;
+    }
+
+    setState(() {
+      _searching = true;
+      _student = null;
+      _studentLoans = null;
+      _error = null;
+    });
+
+    try {
+      final student = await widget.loans.findStudent(id);
+      if (!mounted) return;
+      setState(() {
+        _student = student;
+        if (student == null) {
+          _error = 'No student found for that ID.';
+        } else {
+          _studentLoans = widget.loans.watchStudentLoans(student.uid);
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Student lookup failed: $error');
+    } finally {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final popupWidth = (MediaQuery.sizeOf(context).width - 32)
+        .clamp(0.0, 760.0)
+        .toDouble();
+
+    return AlertDialog(
+      title: const Text('Find student'),
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      constraints: BoxConstraints.tightFor(width: popupWidth),
+      content: SizedBox(
+        width: popupWidth - 48,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.7,
+          ),
+          child: SingleChildScrollView(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _idController,
+                          keyboardType: TextInputType.number,
+                          maxLength: 9,
+                          enabled: !_searching,
+                          onSubmitted: (_) => _findStudent(),
+                          onChanged: (_) {
+                            setState(() {
+                              _student = null;
+                              _studentLoans = null;
+                              _error = null;
+                            });
+                          },
+                          decoration: const InputDecoration(
+                            labelText: 'Student ID',
+                            hintText: '9-digit CSUN ID',
+                            counterText: '',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.csunRed,
+                        ),
+                        onPressed: _searching ? null : _findStudent,
+                        child: _searching
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Text('Find'),
+                      ),
+                    ],
+                  ),
+                  if (_error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _error!,
+                      style: const TextStyle(color: AppColors.csunRed),
+                    ),
+                  ],
+                  if (_student case final student?) ...[
+                    const SizedBox(height: 16),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF7F8FA),
+                        border: Border.all(color: AppColors.border),
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            student.name,
+                            style: const TextStyle(
+                              color: AppColors.ink,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Student ID: ${student.studentId}',
+                            style: const TextStyle(
+                              color: AppColors.muted,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Loans',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Checkouts'),
+                          selected: !_showReturnedLoans,
+                          showCheckmark: false,
+                          onSelected: (_) {
+                            setState(() => _showReturnedLoans = false);
+                          },
+                        ),
+                        ChoiceChip(
+                          label: const Text('Returns'),
+                          selected: _showReturnedLoans,
+                          showCheckmark: false,
+                          onSelected: (_) {
+                            setState(() => _showReturnedLoans = true);
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    StreamBuilder<List<Loan>>(
+                      stream: _studentLoans,
+                      builder: (context, snapshot) {
+                        if (snapshot.hasError) {
+                          return Text(
+                            'Could not load this student\'s loans.\n${snapshot.error}',
+                            style: const TextStyle(color: AppColors.csunRed),
+                          );
+                        }
+                        if (!snapshot.hasData) {
+                          return const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: Center(child: CircularProgressIndicator()),
+                          );
+                        }
+                        final checkedOutLoans = snapshot.data!
+                            .where((loan) => loan.isActive)
+                            .toList();
+                        final returnedLoans = snapshot.data!
+                            .where((loan) => !loan.isActive)
+                            .toList();
+                        final displayedLoans = _showReturnedLoans
+                            ? returnedLoans
+                            : checkedOutLoans;
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (displayedLoans.isEmpty)
+                              Text(
+                                _showReturnedLoans
+                                    ? 'No returned loans.'
+                                    : 'No items currently checked out.',
+                                style: TextStyle(color: AppColors.muted),
+                              )
+                            else
+                              for (final loan in displayedLoans) ...[
+                                _StudentLoanTile(loan: loan),
+                                const SizedBox(height: 8),
+                              ],
+                          ],
+                        );
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    );
+  }
+}
+
+class _StudentLoanTile extends StatelessWidget {
+  const _StudentLoanTile({required this.loan});
+
+  final Loan loan;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = loan.isActive ? 'Checked out' : 'Returned';
+    final statusColor = loan.isActive
+        ? const Color(0xFF1377C9)
+        : const Color(0xFF247A4A);
+    final statusBackground = loan.isActive
+        ? const Color(0xFFDCEEFF)
+        : const Color(0xFFDDF3E5);
+    final statusDate = loan.isActive
+        ? 'Due ${_studentLoanDate(loan.dueAt)}'
+        : 'Returned ${_studentLoanDate(loan.returnedAt!)}';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            loan.equipmentName,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${loan.unitId} • Checked out ${_studentLoanDate(loan.checkedOutAt)}',
+            style: const TextStyle(color: AppColors.muted, fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: statusBackground,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  status,
+                  style: TextStyle(
+                    color: statusColor,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                statusDate,
+                style: const TextStyle(color: AppColors.muted, fontSize: 12),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _studentLoanDate(DateTime date) =>
+    '${date.month}/${date.day}/${date.year}';
+
 // ───────────────────────── Recent activity ─────────────────────────
 
 class _ActivityList extends StatefulWidget {
@@ -392,7 +1423,7 @@ class _ActivityListState extends State<_ActivityList> {
       .watchRecent();
 
   final _searchController = TextEditingController();
-  String _selectedType = 'All activity types';
+  String _selectedStatus = 'All statuses';
   String _selectedRange = 'Last 7 days';
   int _page = 0;
 
@@ -415,10 +1446,11 @@ class _ActivityListState extends State<_ActivityList> {
       final matchesSearch =
           query.isEmpty ||
           '${e.title} ${e.detail}'.toLowerCase().contains(query);
-      final matchesType =
-          _selectedType == 'All activity types' || e.type == _selectedType;
+      final matchesStatus =
+          _selectedStatus == 'All statuses' ||
+          e.displayStatus == _selectedStatus;
       final matchesRange = cutoff == null || e.at.isAfter(cutoff);
-      return matchesSearch && matchesType && matchesRange;
+      return matchesSearch && matchesStatus && matchesRange;
     }).toList();
   }
 
@@ -441,7 +1473,7 @@ class _ActivityListState extends State<_ActivityList> {
   void _clearFilters() {
     _updateFilter(() {
       _searchController.clear();
-      _selectedType = 'All activity types';
+      _selectedStatus = 'All statuses';
       _selectedRange = 'Last 7 days';
     });
   }
@@ -449,7 +1481,7 @@ class _ActivityListState extends State<_ActivityList> {
   void _viewAllActivity() {
     _updateFilter(() {
       _searchController.clear();
-      _selectedType = 'All activity types';
+      _selectedStatus = 'All statuses';
       _selectedRange = 'All time';
     });
   }
@@ -483,10 +1515,10 @@ class _ActivityListState extends State<_ActivityList> {
         const SizedBox(height: 10),
         _ActivityFilters(
           searchController: _searchController,
-          selectedType: _selectedType,
+          selectedStatus: _selectedStatus,
           selectedRange: _selectedRange,
           onSearchChanged: (_) => _updateFilter(() {}),
-          onTypeChanged: (v) => _updateFilter(() => _selectedType = v!),
+          onStatusChanged: (v) => _updateFilter(() => _selectedStatus = v!),
           onRangeChanged: (v) => _updateFilter(() => _selectedRange = v!),
           onClear: _clearFilters,
         ),
@@ -599,20 +1631,19 @@ _ActivityEntry _toUi(ActivityEntry e) {
     'Maintenance' => Icons.build_outlined,
     _ => Icons.history,
   };
-  final (fg, bg) = switch (e.status) {
-    'Completed' => (const Color(0xFF247A4A), const Color(0xFFDDF3E5)),
+  final status = e.displayStatus;
+  final (fg, bg) = switch (status) {
+    'Returned' => (const Color(0xFF247A4A), const Color(0xFFDDF3E5)),
     'Pickup pending' => (const Color(0xFFB36B00), const Color(0xFFFFEBCB)),
-    'Damaged' ||
-    'Needs attention' => (AppColors.csunRed, const Color(0xFFFFE0E4)),
+    'In Maintenance' => (AppColors.csunRed, const Color(0xFFFFE0E4)),
     'Checked out' => (const Color(0xFF1377C9), const Color(0xFFDCEEFF)),
     _ => (AppColors.muted, const Color(0xFFE9EDF2)),
   };
 
   return _ActivityEntry(
-    title: e.title,
+    title: e.itemTitle,
     detail: e.detail,
-    type: e.type,
-    status: e.status,
+    status: status,
     timestamp: _timeAgo(e.at),
     icon: icon,
     statusColor: fg,
@@ -634,19 +1665,19 @@ String _timeAgo(DateTime t) {
 class _ActivityFilters extends StatelessWidget {
   const _ActivityFilters({
     required this.searchController,
-    required this.selectedType,
+    required this.selectedStatus,
     required this.selectedRange,
     required this.onSearchChanged,
-    required this.onTypeChanged,
+    required this.onStatusChanged,
     required this.onRangeChanged,
     required this.onClear,
   });
 
   final TextEditingController searchController;
-  final String selectedType;
+  final String selectedStatus;
   final String selectedRange;
   final ValueChanged<String> onSearchChanged;
-  final ValueChanged<String?> onTypeChanged;
+  final ValueChanged<String?> onStatusChanged;
   final ValueChanged<String?> onRangeChanged;
   final VoidCallback onClear;
 
@@ -679,15 +1710,15 @@ class _ActivityFilters extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: _ActivityDropdown(
-                value: selectedType,
+                value: selectedStatus,
                 items: const [
-                  'All activity types',
-                  'Return',
-                  'Reservation',
-                  'Maintenance',
-                  'Checkout',
+                  'All statuses',
+                  'Checked out',
+                  'Returned',
+                  'Pickup pending',
+                  'In Maintenance',
                 ],
-                onChanged: onTypeChanged,
+                onChanged: onStatusChanged,
               ),
             ),
             const SizedBox(width: 12),
@@ -800,7 +1831,6 @@ class _ActivityHeader extends StatelessWidget {
       child: Row(
         children: [
           Expanded(flex: 5, child: _HeaderLabel('ACTIVITY')),
-          Expanded(flex: 2, child: _HeaderLabel('TYPE')),
           Expanded(flex: 2, child: _HeaderLabel('STATUS')),
           Expanded(flex: 2, child: _HeaderLabel('TIMESTAMP')),
           SizedBox(width: 20),
@@ -843,17 +1873,6 @@ class _ActivityWideRow extends StatelessWidget {
         child: Row(
           children: [
             Expanded(flex: 5, child: _ActivitySummary(activity: activity)),
-            Expanded(
-              flex: 2,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: _ActivityPill(
-                  label: activity.type,
-                  foreground: AppColors.muted,
-                  background: const Color(0xFFE9EDF2),
-                ),
-              ),
-            ),
             Expanded(
               flex: 2,
               child: Align(
@@ -910,12 +1929,6 @@ class _ActivityCompactRow extends StatelessWidget {
           const SizedBox(height: 10),
           Row(
             children: [
-              _ActivityPill(
-                label: activity.type,
-                foreground: AppColors.muted,
-                background: const Color(0xFFE9EDF2),
-              ),
-              const SizedBox(width: 8),
               _ActivityPill(
                 label: activity.status,
                 foreground: activity.statusColor,
@@ -1017,7 +2030,6 @@ class _ActivityEntry {
   const _ActivityEntry({
     required this.title,
     required this.detail,
-    required this.type,
     required this.status,
     required this.timestamp,
     required this.icon,
@@ -1027,7 +2039,6 @@ class _ActivityEntry {
 
   final String title;
   final String detail;
-  final String type;
   final String status;
   final String timestamp;
   final IconData icon;

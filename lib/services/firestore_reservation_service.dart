@@ -141,26 +141,34 @@ class FirestoreReservationService extends InMemoryReservationService {
         .where('studentRefId', isEqualTo: studentUid)
         .get();
 
+    final equipmentIds = mine.docs
+        .map((doc) => doc.data()['equipmentId'] as String? ?? '')
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    final queues =
+        <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
+    await Future.wait(
+      equipmentIds.map((equipmentId) async {
+        final snapshot = await _waitlist
+            .where('equipmentId', isEqualTo: equipmentId)
+            .get();
+        final queue = snapshot.docs.toList()
+          ..sort((a, b) {
+            final comparison = _created(a.data()).compareTo(_created(b.data()));
+            if (comparison != 0) return comparison;
+            return a.id.compareTo(b.id);
+          });
+        queues[equipmentId] = queue;
+      }),
+    );
+
     final entries = <WaitlistEntry>[];
 
     for (final doc in mine.docs) {
       final data = doc.data();
       final equipmentId = data['equipmentId'] as String? ?? '';
       final joinedAt = _created(data);
-
-      final queueSnapshot = await _waitlist
-          .where('equipmentId', isEqualTo: equipmentId)
-          .get();
-
-      final queue = queueSnapshot.docs.toList()
-        ..sort((a, b) {
-          final comparison = _created(
-            a.data(),
-          ).compareTo(_created(b.data()));
-
-          if (comparison != 0) return comparison;
-          return a.id.compareTo(b.id);
-        });
+      final queue = queues[equipmentId] ?? const [];
 
       final index = queue.indexWhere((entry) => entry.id == doc.id);
 

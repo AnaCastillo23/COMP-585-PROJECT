@@ -31,6 +31,7 @@ void main() {
           body: StudentDashboardScreen(
             onBrowseAll: () {},
             checkFirstLoginTutorial: false,
+            userName: 'Jordan Lee',
           ),
         ),
       ),
@@ -38,8 +39,7 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    expect(find.text('Welcome back, Matador'), findsOneWidget);
+    expect(find.text('Welcome back, Jordan Lee'), findsOneWidget);
     expect(find.text('My Equipment'), findsOneWidget);
-    expect(find.text('Available items'), findsOneWidget);
   });
 }

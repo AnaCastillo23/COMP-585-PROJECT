@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/mock_data.dart';
 import '../../models/equipment.dart';
-import '../../models/rental.dart';
+import '../../models/loan.dart';
 import '../../models/reservation.dart';
 import '../../models/waitlist_entry.dart';
 import '../../services/reservation_service.dart';
@@ -13,6 +13,7 @@ import '../../widgets/equipment_card.dart';
 import '../../widgets/equipment_reservation_flow.dart';
 import '../../services/tutorial_service.dart';
 import 'tutorial_screen.dart';
+
 import 'package:firebase_auth/firebase_auth.dart';
 
 class StudentDashboardScreen extends StatefulWidget {
@@ -20,14 +21,18 @@ class StudentDashboardScreen extends StatefulWidget {
     super.key,
     required this.onBrowseAll,
     this.reservationService,
+    this.loanStream,
     this.studentUid = 'prototype-student',
-     this.checkFirstLoginTutorial = true,
+    this.checkFirstLoginTutorial = true,
+    this.userName = '',
   });
 
   final bool checkFirstLoginTutorial;
   final VoidCallback onBrowseAll;
   final ReservationService? reservationService;
+  final Stream<List<Loan>>? loanStream;
   final String studentUid;
+  final String userName;
 
   @override
   State<StudentDashboardScreen> createState() => _StudentDashboardScreenState();
@@ -35,6 +40,8 @@ class StudentDashboardScreen extends StatefulWidget {
 
 class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
   late final ReservationService _reservationService;
+  late final Stream<List<Loan>> _loanStream =
+      widget.loanStream ?? const Stream<List<Loan>>.empty();
 
   List<Reservation> _reservations = [];
   List<WaitlistEntry> _waitlistEntries = [];
@@ -111,6 +118,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final currentTime = DateTime.now();
+    final userName = widget.userName.trim();
 
     final activeReservationCount = _reservations.where((reservation) {
       return reservation.status == ReservationStatus.pendingPickup &&
@@ -119,54 +127,73 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
 
     final activeRequestCount = activeReservationCount + _waitlistEntries.length;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final showSidePanel = constraints.maxWidth >= 1120;
+    return StreamBuilder<List<Loan>>(
+      stream: _loanStream,
+      builder: (context, snapshot) {
+        final loans = snapshot.data ?? const <Loan>[];
+        final activeLoans = loans.where((loan) => loan.isActive).toList();
+        final loanLoading =
+            !snapshot.hasData &&
+            snapshot.connectionState == ConnectionState.waiting;
 
-        final dashboard = _DashboardContent(
-          onBrowseAll: widget.onBrowseAll,
-          onRequestEquipment: _requestEquipment,
-          activeRequestCount: activeRequestCount,
-        );
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final showSidePanel = constraints.maxWidth >= 1120;
 
-        final equipmentPanel = _EquipmentSummaryPanel(
-          reservations: _reservations,
-          waitlistEntries: _waitlistEntries,
-        );
+            final dashboard = _DashboardContent(
+              onBrowseAll: widget.onBrowseAll,
+              onRequestEquipment: _requestEquipment,
+              activeRequestCount: activeRequestCount,
+              checkedOutLoans: activeLoans,
+              loanLoading: loanLoading,
+              loanLoadFailed: snapshot.hasError,
+            );
 
-        return SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Welcome back, Matador',
-                style: Theme.of(context).textTheme.headlineMedium,
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Find equipment for your next class project and keep track of every due date.',
-                style: TextStyle(color: AppColors.muted, fontSize: 15),
-              ),
-              const SizedBox(height: 22),
-              const _PolicyBanner(),
-              const SizedBox(height: 22),
-              if (showSidePanel)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: dashboard),
-                    const SizedBox(width: 24),
-                    SizedBox(width: 330, child: equipmentPanel),
+            final equipmentPanel = _EquipmentSummaryPanel(
+              reservations: _reservations,
+              waitlistEntries: _waitlistEntries,
+              activeLoans: activeLoans,
+              loanLoading: loanLoading,
+              loanLoadFailed: snapshot.hasError,
+            );
+
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    userName.isEmpty
+                        ? 'Welcome back'
+                        : 'Welcome back, $userName',
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Find equipment for your next class project and keep track of every due date.',
+                    style: TextStyle(color: AppColors.muted, fontSize: 15),
+                  ),
+                  const SizedBox(height: 22),
+                  const _PolicyBanner(),
+                  const SizedBox(height: 22),
+                  if (showSidePanel)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: dashboard),
+                        const SizedBox(width: 24),
+                        SizedBox(width: 330, child: equipmentPanel),
+                      ],
+                    )
+                  else ...[
+                    dashboard,
+                    const SizedBox(height: 24),
+                    equipmentPanel,
                   ],
-                )
-              else ...[
-                dashboard,
-                const SizedBox(height: 24),
-                equipmentPanel,
-              ],
-            ],
-          ),
+                ],
+              ),
+            );
+          },
         );
       },
     );
@@ -208,11 +235,17 @@ class _DashboardContent extends StatelessWidget {
     required this.onBrowseAll,
     required this.onRequestEquipment,
     required this.activeRequestCount,
+    required this.checkedOutLoans,
+    required this.loanLoading,
+    required this.loanLoadFailed,
   });
 
   final VoidCallback onBrowseAll;
   final ValueChanged<Equipment> onRequestEquipment;
   final int activeRequestCount;
+  final List<Loan> checkedOutLoans;
+  final bool loanLoading;
+  final bool loanLoadFailed;
 
   @override
   Widget build(BuildContext context) {
@@ -221,14 +254,9 @@ class _DashboardContent extends StatelessWidget {
       (total, equipment) => total + equipment.availableUnits,
     );
 
-    final checkedOutRentals = mockRentals
-        .where((rental) => rental.status == RentalStatus.checkedOut)
-        .toList();
-
-    final dueSoonCount = checkedOutRentals.where((rental) {
-      final remaining = rental.daysRemaining;
-      return remaining != null && remaining <= 5;
-    }).length;
+    final dueSoonCount = checkedOutLoans
+        .where((loan) => loan.dueAt.difference(DateTime.now()).inHours <= 120)
+        .length;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -237,14 +265,16 @@ class _DashboardContent extends StatelessWidget {
           spacing: 12,
           runSpacing: 12,
           children: [
-            _StatCard(
-              label: 'Available items',
-              value: '$availableItemCount',
-              icon: Icons.inventory_2_outlined,
-            ),
+            // _StatCard(
+            //   label: 'Available items',
+            //   value: '$availableItemCount',
+            //   icon: Icons.inventory_2_outlined,
+            // ),
             _StatCard(
               label: 'Checked out',
-              value: '${checkedOutRentals.length}',
+              value: loanLoading || loanLoadFailed
+                  ? '—'
+                  : '${checkedOutLoans.length}',
               icon: Icons.assignment_return_outlined,
             ),
             _StatCard(
@@ -379,10 +409,16 @@ class _EquipmentSummaryPanel extends StatelessWidget {
   const _EquipmentSummaryPanel({
     required this.reservations,
     required this.waitlistEntries,
+    required this.activeLoans,
+    required this.loanLoading,
+    required this.loanLoadFailed,
   });
 
   final List<Reservation> reservations;
   final List<WaitlistEntry> waitlistEntries;
+  final List<Loan> activeLoans;
+  final bool loanLoading;
+  final bool loanLoadFailed;
 
   @override
   Widget build(BuildContext context) {
@@ -418,7 +454,23 @@ class _EquipmentSummaryPanel extends StatelessWidget {
             style: TextStyle(color: AppColors.muted),
           ),
           const SizedBox(height: 16),
-          if (actions.isEmpty)
+          if (loanLoading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'Loading your checked-out items…',
+                style: TextStyle(color: AppColors.muted),
+              ),
+            )
+          else if (loanLoadFailed)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'Your checked-out items could not be loaded.',
+                style: TextStyle(color: AppColors.csunRed),
+              ),
+            )
+          else if (actions.isEmpty)
             const Text(
               'You do not currently have any equipment activity.',
               style: TextStyle(color: AppColors.muted),
@@ -435,9 +487,7 @@ class _EquipmentSummaryPanel extends StatelessWidget {
 
   List<_EquipmentAction> _buildSortedActions() {
     final actions = <_EquipmentAction>[
-      for (final rental in mockRentals)
-        if (rental.status == RentalStatus.checkedOut)
-          _EquipmentAction.fromRental(rental),
+      for (final loan in activeLoans) _EquipmentAction.fromLoan(loan),
       for (final reservation in reservations)
         if (reservation.status == ReservationStatus.pendingPickup)
           _EquipmentAction.fromReservation(reservation),
@@ -492,12 +542,12 @@ class _EquipmentAction {
     this.waitlistPosition,
   });
 
-  factory _EquipmentAction.fromRental(Rental rental) {
+  factory _EquipmentAction.fromLoan(Loan loan) {
     return _EquipmentAction(
-      equipmentName: rental.equipmentName,
-      subtitle: rental.assetTag,
+      equipmentName: loan.equipmentName,
+      subtitle: loan.unitId,
       type: _EquipmentActionType.returnEquipment,
-      deadline: rental.dueDate,
+      deadline: loan.dueAt,
     );
   }
 

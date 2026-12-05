@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/equipment.dart';
+import '../models/loan.dart';
 import '../models/rental.dart';
 
 const mockEquipment = <Equipment>[
@@ -82,4 +83,20 @@ List<Rental> get mockRentals => [
     status: RentalStatus.reserved,
     pickupDeadline: DateTime.now().add(const Duration(hours: 19)),
   ),
+];
+
+List<Loan> get mockLoans => [
+  for (final rental in mockRentals)
+    if (rental.status == RentalStatus.checkedOut)
+      Loan(
+        id: rental.id,
+        studentUid: 'tutorial-student',
+        studentId: '000000000',
+        studentName: 'Tutorial Student',
+        equipmentId: rental.id,
+        equipmentName: rental.equipmentName,
+        unitId: rental.assetTag,
+        checkedOutAt: rental.dueDate!.subtract(const Duration(days: 14)),
+        dueAt: rental.dueDate!,
+      ),
 ];

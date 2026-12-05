@@ -23,6 +23,99 @@ const _months = [
 
 String _formatDate(DateTime d) => '${_months[d.month - 1]} ${d.day}, ${d.year}';
 
+Future<bool?> showNewCheckoutDialog({
+  required BuildContext context,
+  required EquipmentService equipmentService,
+  required LoanService loans,
+}) async {
+  final items = await equipmentService.watchEquipment().first;
+  if (!context.mounted) return null;
+
+  return showDialog<bool>(
+    context: context,
+    builder: (_) => _NewCheckoutDialog(items: items, loans: loans),
+  );
+}
+
+Future<void> showQuickReturnFlow({
+  required BuildContext context,
+  required LoanService loans,
+  List<Loan>? activeLoans,
+}) async {
+  late final List<Loan> loansToSearch;
+  try {
+    loansToSearch = activeLoans ?? await loans.watchActiveLoans().first;
+  } catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not load active loans: $error')),
+      );
+    }
+    return;
+  }
+  if (!context.mounted) return;
+
+  final loan = await showDialog<Loan>(
+    context: context,
+    builder: (_) => _QuickReturnDialog(activeLoans: loansToSearch),
+  );
+  if (loan == null || !context.mounted) return;
+
+  final status = await _confirmLoanReturn(context, loan);
+  if (status == null || !context.mounted) return;
+  await _completeLoanReturn(context, loans, loan, status);
+}
+
+Future<EquipmentStatus?> _confirmLoanReturn(BuildContext context, Loan loan) =>
+    showDialog<EquipmentStatus>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Return ${loan.unitId}?'),
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        content: Text(
+          '${loan.equipmentName} from ${loan.studentName}. '
+          'Mark it as damaged if it needs maintenance.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+          OutlinedButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(EquipmentStatus.maintenance),
+            child: const Text('Return as damaged'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.csunRed),
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(EquipmentStatus.available),
+            child: const Text('Return'),
+          ),
+        ],
+      ),
+    );
+
+Future<void> _completeLoanReturn(
+  BuildContext context,
+  LoanService loans,
+  Loan loan,
+  EquipmentStatus status,
+) async {
+  try {
+    await loans.returnUnit(loan, unitStatusAfter: status);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('${loan.unitId} returned')));
+  } catch (error) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Could not return ${loan.unitId}: $error')),
+    );
+  }
+}
+
 class CheckoutsScreen extends StatefulWidget {
   const CheckoutsScreen({super.key, this.equipmentService, this.loanService});
 
@@ -91,58 +184,19 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
   }
 
   Future<void> _newCheckout() async {
-    final items = await _equipment.watchEquipment().first;
-    if (!mounted) return;
-
-    final done = await showDialog<bool>(
+    final done = await showNewCheckoutDialog(
       context: context,
-      builder: (_) => _NewCheckoutDialog(items: items, loans: _loans),
+      equipmentService: _equipment,
+      loans: _loans,
     );
-    if (done == true) _showMessage('Checkout created');
+    if (done == true && mounted) _showMessage('Checkout created');
   }
 
-  Future<void> _return(Loan loan) async {
-    // null = cancelled; otherwise the status the unit should end up with.
-    final status = await showDialog<EquipmentStatus>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Return ${loan.unitId}?'),
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.transparent,
-        content: Text(
-          '${loan.equipmentName} from ${loan.studentName}. '
-          'Mark it as damaged if it needs maintenance.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Cancel'),
-          ),
-          OutlinedButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(EquipmentStatus.maintenance),
-            child: const Text('Return as damaged'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.csunRed),
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(EquipmentStatus.available),
-            child: const Text('Return'),
-          ),
-        ],
-      ),
-    );
-    if (status == null || !mounted) return;
-
-    try {
-      await _loans.returnUnit(loan, unitStatusAfter: status);
-      if (!mounted) return;
-      _showMessage('${loan.unitId} returned');
-    } catch (e) {
-      if (!mounted) return;
-      _showMessage('Could not return ${loan.unitId}: $e');
-    }
-  }
+  Future<void> _quickReturn(List<Loan> activeLoans) => showQuickReturnFlow(
+    context: context,
+    loans: _loans,
+    activeLoans: activeLoans,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -190,7 +244,9 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
                   style: const TextStyle(color: AppColors.muted),
                 ),
                 const SizedBox(height: 22),
-                Row(
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
                   children: [
                     FilledButton.icon(
                       onPressed: _newCheckout,
@@ -199,6 +255,20 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
                       style: FilledButton.styleFrom(
                         backgroundColor: AppColors.csunRed,
                         foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _quickReturn(all),
+                      icon: const Icon(Icons.assignment_return, size: 16),
+                      label: const Text('New Return'),
+                      style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
                           vertical: 10,
@@ -232,7 +302,6 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
                     builder: (context, constraints) => _CheckoutTable(
                       loans: pageItems,
                       isWide: constraints.maxWidth >= 700,
-                      onReturn: _return,
                     ),
                   ),
                 const SizedBox(height: 10),
@@ -271,6 +340,144 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
           );
         },
       ),
+    );
+  }
+}
+
+class _QuickReturnDialog extends StatefulWidget {
+  const _QuickReturnDialog({required this.activeLoans});
+
+  final List<Loan> activeLoans;
+
+  @override
+  State<_QuickReturnDialog> createState() => _QuickReturnDialogState();
+}
+
+class _QuickReturnDialogState extends State<_QuickReturnDialog> {
+  final _unitIdController = TextEditingController();
+  Loan? _match;
+  bool _searched = false;
+
+  @override
+  void dispose() {
+    _unitIdController.dispose();
+    super.dispose();
+  }
+
+  void _findLoan() {
+    final unitId = _unitIdController.text.trim().toLowerCase();
+    Loan? match;
+    if (unitId.isNotEmpty) {
+      for (final loan in widget.activeLoans) {
+        if (loan.unitId.trim().toLowerCase() == unitId) {
+          match = loan;
+          break;
+        }
+      }
+    }
+
+    setState(() {
+      _searched = true;
+      _match = match;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Quick return'),
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      content: SizedBox(
+        width: 400,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Scan or enter the equipment unit ID to find its active checkout.',
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _unitIdController,
+              autofocus: true,
+              textCapitalization: TextCapitalization.characters,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _findLoan(),
+              onChanged: (_) {
+                setState(() {
+                  _searched = false;
+                  _match = null;
+                });
+              },
+              decoration: const InputDecoration(
+                labelText: 'Equipment unit ID',
+                hintText: 'e.g. EQ-0430',
+                prefixIcon: Icon(Icons.qr_code_scanner),
+              ),
+            ),
+            if (_searched && _match == null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _unitIdController.text.trim().isEmpty
+                    ? 'Enter a unit ID to search.'
+                    : 'No active checkout found for '
+                          '${_unitIdController.text.trim()}.',
+                style: const TextStyle(color: AppColors.csunRed),
+              ),
+            ],
+            if (_match case final loan?) ...[
+              const SizedBox(height: 16),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF7F8FA),
+                  border: Border.all(color: AppColors.border),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      loan.equipmentName,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Unit ID: ${loan.unitId}',
+                      style: const TextStyle(color: AppColors.muted),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Checked out to ${loan.studentName} '
+                      '(ID ${loan.studentId})',
+                      style: const TextStyle(color: AppColors.muted),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.csunRed),
+          onPressed: _unitIdController.text.trim().isEmpty ? null : _findLoan,
+          child: const Text('Find item'),
+        ),
+        if (_match case final loan?)
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.csunRed),
+            onPressed: () => Navigator.of(context).pop(loan),
+            child: const Text('Continue to return'),
+          ),
+      ],
     );
   }
 }
@@ -376,15 +583,10 @@ class _CheckoutFilters extends StatelessWidget {
 // ───────────────────────── Table ─────────────────────────
 
 class _CheckoutTable extends StatelessWidget {
-  const _CheckoutTable({
-    required this.loans,
-    required this.isWide,
-    required this.onReturn,
-  });
+  const _CheckoutTable({required this.loans, required this.isWide});
 
   final List<Loan> loans;
   final bool isWide;
-  final void Function(Loan loan) onReturn;
 
   @override
   Widget build(BuildContext context) {
@@ -400,8 +602,8 @@ class _CheckoutTable extends StatelessWidget {
           if (isWide) const Divider(height: 1, color: AppColors.border),
           for (var i = 0; i < loans.length; i++) ...[
             isWide
-                ? _CheckoutWideRow(loan: loans[i], onReturn: onReturn)
-                : _CheckoutCompactRow(loan: loans[i], onReturn: onReturn),
+                ? _CheckoutWideRow(loan: loans[i])
+                : _CheckoutCompactRow(loan: loans[i]),
             if (i != loans.length - 1)
               const Divider(height: 1, color: AppColors.border),
           ],
@@ -424,7 +626,6 @@ class _CheckoutHeader extends StatelessWidget {
           Expanded(flex: 4, child: _HeaderLabel('EQUIPMENT')),
           Expanded(flex: 2, child: _HeaderLabel('DUE')),
           Expanded(flex: 2, child: _HeaderLabel('STATUS')),
-          SizedBox(width: 90),
         ],
       ),
     );
@@ -499,10 +700,9 @@ class _StatusPill extends StatelessWidget {
 }
 
 class _CheckoutWideRow extends StatelessWidget {
-  const _CheckoutWideRow({required this.loan, required this.onReturn});
+  const _CheckoutWideRow({required this.loan});
 
   final Loan loan;
-  final void Function(Loan loan) onReturn;
 
   @override
   Widget build(BuildContext context) {
@@ -537,13 +737,6 @@ class _CheckoutWideRow extends StatelessWidget {
                 child: _StatusPill(loan: loan),
               ),
             ),
-            SizedBox(
-              width: 90,
-              child: OutlinedButton(
-                onPressed: () => onReturn(loan),
-                child: const Text('Return'),
-              ),
-            ),
           ],
         ),
       ),
@@ -552,10 +745,9 @@ class _CheckoutWideRow extends StatelessWidget {
 }
 
 class _CheckoutCompactRow extends StatelessWidget {
-  const _CheckoutCompactRow({required this.loan, required this.onReturn});
+  const _CheckoutCompactRow({required this.loan});
 
   final Loan loan;
-  final void Function(Loan loan) onReturn;
 
   @override
   Widget build(BuildContext context) {
@@ -578,10 +770,6 @@ class _CheckoutCompactRow extends StatelessWidget {
                   'Due ${_formatDate(loan.dueAt)}',
                   style: const TextStyle(color: AppColors.muted, fontSize: 12),
                 ),
-              ),
-              OutlinedButton(
-                onPressed: () => onReturn(loan),
-                child: const Text('Return'),
               ),
             ],
           ),
