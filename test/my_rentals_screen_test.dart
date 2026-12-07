@@ -5,6 +5,67 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('checked-out cards have consistent widths on mobile', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final now = DateTime.now();
+    final loans = [
+      Loan(
+        id: 'loan-short',
+        studentUid: 'student-1',
+        studentId: '000000001',
+        studentName: 'Student One',
+        equipmentId: 'camera-short',
+        equipmentName: 'Short Name',
+        unitId: 'EQ-1001',
+        checkedOutAt: now,
+        dueAt: now.add(const Duration(days: 10)),
+      ),
+      Loan(
+        id: 'loan-long',
+        studentUid: 'student-1',
+        studentId: '000000001',
+        studentName: 'Student One',
+        equipmentId: 'camera-long',
+        equipmentName: 'A Much Longer Equipment Name',
+        unitId: 'EQ-1002',
+        checkedOutAt: now,
+        dueAt: now.add(const Duration(days: 10)),
+      ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MyRentalsScreen(
+            reservationService: InMemoryReservationService(),
+            studentUid: 'student-1',
+            loanStream: Stream.value(loans),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Finder loanCardFor(String equipmentName) => find.ancestor(
+      of: find.text(equipmentName),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Container &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration as BoxDecoration).border != null,
+      ),
+    );
+
+    expect(
+      tester.getSize(loanCardFor('Short Name').first).width,
+      tester.getSize(loanCardFor('A Much Longer Equipment Name').first).width,
+    );
+  });
+
   testWidgets('student sees active and returned loans from their account', (
     tester,
   ) async {

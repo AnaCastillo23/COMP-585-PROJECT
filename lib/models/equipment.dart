@@ -90,33 +90,35 @@ class Equipment {
     String id,
     Map<String, dynamic> map, {
     List<EquipmentUnit> units = const [],
+    bool includeImages = true,
   }) {
     final storedCategory = map['category'] as String?;
 
     Uint8List? image;
-    final encoded = map['imageBase64'] as String?;
-
-    if (encoded != null && encoded.isNotEmpty) {
-      try {
-        image = base64Decode(encoded);
-      } catch (_) {
-        image = null;
-      }
-    }
-
-    final encodedImages = map['imageBase64List'];
     final images = <Uint8List>[];
-    if (encodedImages is List) {
-      for (final encodedImage in encodedImages) {
-        if (encodedImage is! String || encodedImage.isEmpty) continue;
+    if (includeImages) {
+      final encoded = map['imageBase64'] as String?;
+      if (encoded != null && encoded.isNotEmpty) {
         try {
-          images.add(base64Decode(encodedImage));
+          image = base64Decode(encoded);
         } catch (_) {
-          // Ignore invalid images while preserving the rest of the carousel.
+          image = null;
         }
       }
+
+      final encodedImages = map['imageBase64List'];
+      if (encodedImages is List) {
+        for (final encodedImage in encodedImages) {
+          if (encodedImage is! String || encodedImage.isEmpty) continue;
+          try {
+            images.add(base64Decode(encodedImage));
+          } catch (_) {
+            // Ignore invalid images while preserving the rest of the carousel.
+          }
+        }
+      }
+      if (images.isEmpty && image != null) images.add(image);
     }
-    if (images.isEmpty && image != null) images.add(image);
 
     return Equipment(
       id: id,

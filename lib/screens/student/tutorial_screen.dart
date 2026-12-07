@@ -555,6 +555,7 @@ class _CatalogScreenPreview extends StatelessWidget {
               FilterChip(
                 label: Text(categories[i]),
                 selected: i == 0,
+                showCheckmark: false,
                 onSelected: (_) {},
               ),
           ],

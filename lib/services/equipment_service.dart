@@ -7,7 +7,7 @@ import '../models/equipment.dart';
 
 abstract interface class EquipmentService {
   /// Equipment types, each with its units, updating live.
-  Stream<List<Equipment>> watchEquipment();
+  Stream<List<Equipment>> watchEquipment({bool includeImages = true});
 
   /// Adds (empty id) or edits an item so that it has [unitCount] units.
   /// New units get their own generated EQ-0000 IDs and [newUnitStatus].
@@ -41,7 +41,7 @@ class FirestoreEquipmentService implements EquipmentService {
       _db.collection('equipmentUnits');
 
   @override
-  Stream<List<Equipment>> watchEquipment() {
+  Stream<List<Equipment>> watchEquipment({bool includeImages = true}) {
     late final StreamController<List<Equipment>> controller;
     StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? typeSub;
     StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? unitSub;
@@ -65,6 +65,7 @@ class FirestoreEquipmentService implements EquipmentService {
             doc.id,
             doc.data(),
             units: (byType[doc.id] ?? [])..sort((a, b) => a.id.compareTo(b.id)),
+            includeImages: includeImages,
           ),
       ]);
     }

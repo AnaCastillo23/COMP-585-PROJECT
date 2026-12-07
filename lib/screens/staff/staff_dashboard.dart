@@ -78,8 +78,9 @@ class _StatsRow extends StatefulWidget {
 }
 
 class _StatsRowState extends State<_StatsRow> {
-  late final Stream<List<Equipment>> _equipment = widget.service
-      .watchEquipment();
+  late final Stream<List<Equipment>> _equipment = widget.service.watchEquipment(
+    includeImages: false,
+  );
   late final Stream<List<Loan>> _loans = LoanService().watchActiveLoans();
 
   @override
@@ -259,7 +260,7 @@ class _QuickActions extends StatelessWidget {
           _QuickActionTile(
             icon: Icons.build_outlined,
             title: 'Report issue',
-            description: 'Flag damaged equipment',
+            description: 'Flag  equipment as needing maintenance',
             onTap: () => _openIssueDialog(context),
           ),
         ];
@@ -1038,9 +1039,7 @@ class _MaintenanceReleaseDialogState extends State<_MaintenanceReleaseDialog> {
                                     ),
                                   ),
                                   const SizedBox(width: 8),
-                                  const _ActivityPill(
-                                    label: 'In Maintenance',
-                                  ),
+                                  const _ActivityPill(label: 'In Maintenance'),
                                 ],
                               ),
                               const SizedBox(height: 4),
