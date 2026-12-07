@@ -129,7 +129,8 @@ class _InventoryFeed implements EquipmentService {
   }
 
   @override
-  Stream<List<Equipment>> watchEquipment() => _controller.stream;
+  Stream<List<Equipment>> watchEquipment({bool includeImages = true}) =>
+      _controller.stream;
 
   @override
   Future<String> saveEquipment(

@@ -78,8 +78,9 @@ class _StatsRow extends StatefulWidget {
 }
 
 class _StatsRowState extends State<_StatsRow> {
-  late final Stream<List<Equipment>> _equipment = widget.service
-      .watchEquipment();
+  late final Stream<List<Equipment>> _equipment = widget.service.watchEquipment(
+    includeImages: false,
+  );
   late final Stream<List<Loan>> _loans = LoanService().watchActiveLoans();
 
   @override
