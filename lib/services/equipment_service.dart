@@ -28,10 +28,14 @@ abstract interface class EquipmentService {
 }
 
 class FirestoreEquipmentService implements EquipmentService {
-  FirestoreEquipmentService({FirebaseFirestore? firestore})
-    : _db = firestore ?? FirebaseFirestore.instance;
+  FirestoreEquipmentService({
+    FirebaseFirestore? firestore,
+    this.includeReservationHolds = false,
+  }) : _db = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _db;
+  // Display-only. Staff inventory writes use physical statuses, not this view.
+  final bool includeReservationHolds;
   final Random _random = Random.secure();
 
   CollectionReference<Map<String, dynamic>> get _types =>
@@ -45,17 +49,52 @@ class FirestoreEquipmentService implements EquipmentService {
     late final StreamController<List<Equipment>> controller;
     StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? typeSub;
     StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? unitSub;
+    StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? slotSub;
     QuerySnapshot<Map<String, dynamic>>? types;
     QuerySnapshot<Map<String, dynamic>>? units;
+    QuerySnapshot<Map<String, dynamic>>? slots;
+    Timer? expiryTimer;
 
     void emit() {
       final typeSnap = types;
       final unitSnap = units;
-      if (typeSnap == null || unitSnap == null) return;
+      if (typeSnap == null ||
+          unitSnap == null ||
+          (includeReservationHolds && slots == null)) {
+        return;
+      }
+
+      expiryTimer?.cancel();
+      final now = DateTime.now();
+      final reserved = <String>{};
+      DateTime? nextExpiry;
+      for (final slot
+          in slots?.docs ?? <QueryDocumentSnapshot<Map<String, dynamic>>>[]) {
+        final at = slot.data()['createdAt'];
+        if (at is! Timestamp) continue;
+        final expires = at.toDate().add(const Duration(hours: 24));
+        if (!now.isBefore(expires)) continue;
+        reserved.add(slot.id);
+        if (nextExpiry == null || expires.isBefore(nextExpiry)) {
+          nextExpiry = expires;
+        }
+      }
+      if (nextExpiry != null) {
+        expiryTimer = Timer(nextExpiry.difference(now), emit);
+      }
 
       final byType = <String, List<EquipmentUnit>>{};
       for (final doc in unitSnap.docs) {
-        final unit = EquipmentUnit.fromMap(doc.id, doc.data());
+        final physical = EquipmentUnit.fromMap(doc.id, doc.data());
+        final unit =
+            physical.status == EquipmentStatus.available &&
+                reserved.contains(physical.id)
+            ? EquipmentUnit(
+                id: physical.id,
+                equipmentId: physical.equipmentId,
+                status: EquipmentStatus.reserved,
+              )
+            : physical;
         byType.putIfAbsent(unit.equipmentId, () => []).add(unit);
       }
 
@@ -80,10 +119,21 @@ class FirestoreEquipmentService implements EquipmentService {
           units = snap;
           emit();
         }, onError: controller.addError);
+        if (includeReservationHolds) {
+          slotSub = _db.collection('reservationSlots').snapshots().listen((
+            snap,
+          ) {
+            slots = snap;
+            emit();
+          }, onError: controller.addError);
+        }
       },
       onCancel: () async {
+        expiryTimer?.cancel();
         await typeSub?.cancel();
         await unitSub?.cancel();
+        await slotSub?.cancel();
+        expiryTimer?.cancel();
       },
     );
 
@@ -137,6 +187,8 @@ class FirestoreEquipmentService implements EquipmentService {
         final removable = [...current]..sort(_removalOrder);
         for (final unit in removable.take(-toAdd)) {
           tx.delete(_units.doc(unit.id));
+          tx.delete(_db.collection('reservations').doc(unit.id));
+          tx.delete(_db.collection('reservationSlots').doc(unit.id));
         }
       }
 
@@ -216,6 +268,7 @@ class FirestoreEquipmentService implements EquipmentService {
     for (final doc in units.docs) {
       batch.delete(doc.reference);
       batch.delete(_db.collection('reservations').doc(doc.id));
+      batch.delete(_db.collection('reservationSlots').doc(doc.id));
     }
     batch.delete(_types.doc(id));
     await batch.commit();

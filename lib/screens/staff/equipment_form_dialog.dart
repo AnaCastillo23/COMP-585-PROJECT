@@ -46,7 +46,7 @@ class _EquipmentFormDialogState extends State<_EquipmentFormDialog> {
       : Equipment.categories.first;
 
   // Applies to units created by this save.
-  EquipmentStatus _status = EquipmentStatus.available;
+  final EquipmentStatus _status = EquipmentStatus.available;
 
   late final List<Uint8List> _images =
       widget.existing?.imageBytesList.isNotEmpty == true

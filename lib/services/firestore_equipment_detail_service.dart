@@ -3,12 +3,14 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/loan.dart';
 import 'equipment_detail_service.dart';
+import 'firestore_waitlist_store.dart';
 
 class FirestoreEquipmentDetailService implements EquipmentDetailService {
   FirestoreEquipmentDetailService({FirebaseFirestore? firestore})
-      : _db = firestore ?? FirebaseFirestore.instance;
+    : _db = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _db;
+  late final _waitlist = FirestoreWaitlistStore(_db);
 
   // ── Loans (from LoanService's `loans` collection) ──
 
@@ -33,33 +35,21 @@ class FirestoreEquipmentDetailService implements EquipmentDetailService {
 
   // ── Waitlist: one doc per (equipment, student) in `waitlist` ──
 
-  String _waitDocId(String equipmentId, String studentRefId) =>
-      '${equipmentId}_$studentRefId';
-
   @override
   Future<List<StudentRef>> getWaitlist(String equipmentId) async {
-    final snap = await _db
-        .collection('waitlist')
-        .where('equipmentId', isEqualTo: equipmentId)
-        .get();
-
-    // Sorted here so no composite index is needed.
-    final entries = snap.docs.map((doc) {
-      final d = doc.data();
-      final created =
-          (d['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now();
-      return (
-        created,
-        StudentRef(
-          id: d['studentRefId'] as String,
-          name: d['name'] as String,
-          email: (d['email'] ?? '') as String,
-        ),
-      );
-    }).toList()
-      ..sort((a, b) => a.$1.compareTo(b.$1));
-
-    return [for (final e in entries) e.$2];
+    final queue = await _waitlist.orderedForStaff(equipmentId);
+    return Future.wait(
+      queue.map((entry) async {
+        final uid = entry.data()['studentRefId'] as String;
+        final profile = (await _db.collection('users').doc(uid).get()).data();
+        return StudentRef(
+          id: uid,
+          name: (profile?['name'] ?? entry.data()['name'] ?? 'Student')
+              .toString(),
+          email: (profile?['email'] ?? entry.data()['email'] ?? '').toString(),
+        );
+      }),
+    );
   }
 
   @override
@@ -67,27 +57,11 @@ class FirestoreEquipmentDetailService implements EquipmentDetailService {
     String equipmentId,
     StudentRef student, {
     String equipmentName = '',
-  }) {
-    return _db
-        .collection('waitlist')
-        .doc(_waitDocId(equipmentId, student.id))
-        .set({
-      'equipmentId': equipmentId,
-      'studentRefId': student.id,
-      'equipmentName': equipmentName,
-      'name': student.name,
-      'email': student.email,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-  }
+  }) => _waitlist.add(equipmentId, student.id);
 
   @override
-  Future<void> removeFromWaitlist(String equipmentId, String studentId) {
-    return _db
-        .collection('waitlist')
-        .doc(_waitDocId(equipmentId, studentId))
-        .delete();
-  }
+  Future<void> removeFromWaitlist(String equipmentId, String studentId) =>
+      _waitlist.remove(equipmentId, studentId);
 
   // ── Students (from the `users` collection) ──
 
@@ -108,7 +82,8 @@ class FirestoreEquipmentDetailService implements EquipmentDetailService {
       final email = (d['email'] ?? '') as String;
       final csunId = (d['studentId'] ?? '') as String;
 
-      final matches = q.isEmpty ||
+      final matches =
+          q.isEmpty ||
           name.toLowerCase().contains(q) ||
           email.toLowerCase().contains(q) ||
           csunId.contains(q);

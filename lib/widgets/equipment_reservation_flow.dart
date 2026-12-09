@@ -86,7 +86,7 @@ Future<void> showEquipmentReservationFlow({
       _showMessage(
         context,
         'You joined the waitlist for ${equipment.name}. '
-        'Your position is #${waitlistEntry.position}.',
+        '${waitlistEntry.position > 0 ? 'Your position is #${waitlistEntry.position}.' : 'Check My Rentals for your position.'}',
       );
     }
   } on ReservationServiceException catch (error) {

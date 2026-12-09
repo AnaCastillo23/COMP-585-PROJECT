@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -41,6 +43,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
   int _selectedIndex = 0;
   bool _showProfile = false;
   bool _showNotifications = false;
+  Future<List<_NotificationRecord>>? _notificationRead;
 
   @override
   void initState() {
@@ -48,7 +51,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
     _role = widget.initialRole;
 
     final user = FirebaseAuth.instance.currentUser;
-    _studentUid = user?.uid ?? 'prototype-student';
+    _studentUid = user?.uid ?? '';
     _studentLoanStream = user == null
         ? const Stream<List<Loan>>.empty()
         : LoanService().watchStudentLoans(user.uid);
@@ -94,13 +97,18 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
         0 => StudentDashboardScreen(
           onBrowseAll: () => setState(() => _selectedIndex = 1),
           reservationService: FirestoreReservationService.shared,
+          equipmentService: FirestoreEquipmentService(
+            includeReservationHolds: true,
+          ),
           studentUid: _studentUid,
           loanStream: _studentLoanStream,
           userName: name,
         ),
         1 => EquipmentCatalogScreen(
           studentUid: _studentUid,
-          equipmentService: FirestoreEquipmentService(),
+          equipmentService: FirestoreEquipmentService(
+            includeReservationHolds: true,
+          ),
           reservationService: FirestoreReservationService.shared,
         ),
         2 => MyRentalsScreen(
@@ -136,16 +144,20 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
   }
 
   void _toggleNotifications() {
-    setState(() => _showNotifications = !_showNotifications);
+    setState(() {
+      _showNotifications = !_showNotifications;
+      if (_showNotifications) _notificationRead = _loadNotifications();
+    });
   }
 
   void _showMobileNotifications() {
+    final read = _notificationRead = _loadNotifications();
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (context) => _NotificationsPanel(
-        role: _role,
+        records: read,
         isBottomSheet: true,
         onSeeMore: () {
           Navigator.of(context).pop();
@@ -160,6 +172,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
   }
 
   void _showNotificationHistory({bool panelAlreadyClosed = false}) {
+    final read = _notificationRead ?? _loadNotifications();
     if (!panelAlreadyClosed) {
       setState(() => _showNotifications = false);
     }
@@ -178,7 +191,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
           barrierColor: Colors.black.withValues(alpha: 0.18),
           transitionDuration: const Duration(milliseconds: 320),
           pageBuilder: (context, animation, secondaryAnimation) {
-            return _NotificationHistoryDialog(role: _role);
+            return _NotificationHistoryDialog(records: read);
           },
           transitionBuilder: (context, animation, secondaryAnimation, child) {
             final curvedAnimation = CurvedAnimation(
@@ -201,6 +214,57 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
         );
       },
     );
+  }
+
+  Future<List<_NotificationRecord>> _loadNotifications() async {
+    final staff = _role == UserRole.staff;
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return [];
+    final loans = LoanService();
+    final reservations = FirestoreReservationService.shared;
+    final (items, holds) = await (
+      staff
+          ? loans.watchActiveLoans().first
+          : loans.watchStudentLoans(uid).first,
+      staff
+          ? reservations.getAllReservations()
+          : reservations.getReservationsForStudent(uid),
+    ).wait;
+    final now = DateTime.now();
+    int age(DateTime at) => now.difference(at).inHours.clamp(0, 87600);
+    String date(DateTime at) => '${at.month}/${at.day}/${at.year}';
+    final records = [
+      for (final hold in holds)
+        if (!hold.isExpiredAt(now))
+          _NotificationRecord(
+            icon: Icons.event_available_outlined,
+            title: staff ? 'Pickup pending' : 'Pickup ready',
+            message:
+                '${hold.equipmentName} · ${hold.id}. Pick up by '
+                '${date(hold.pickupDeadline)}.',
+            ageInHours: age(hold.reservedAt),
+          ),
+      for (final loan in items)
+        if (loan.isActive &&
+            (loan.isOverdue ||
+                (!staff &&
+                    loan.dueAt.difference(now) <= const Duration(days: 3))))
+          _NotificationRecord(
+            icon: Icons.assignment_return_outlined,
+            title: loan.isOverdue ? 'Return overdue' : 'Return due soon',
+            message:
+                '${loan.equipmentName} · ${loan.unitId}. Due ${date(loan.dueAt)}.',
+            ageInHours: loan.isOverdue ? age(loan.dueAt) : 0,
+          )
+        else if (loan.returnedAt case final returned? when !staff)
+          _NotificationRecord(
+            icon: Icons.assignment_turned_in_outlined,
+            title: 'Rental returned',
+            message: '${loan.equipmentName} · ${loan.unitId} was returned.',
+            ageInHours: age(returned),
+          ),
+    ]..sort((a, b) => a.ageInHours.compareTo(b.ageInHours));
+    return records;
   }
 
   @override
@@ -288,7 +352,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
                       child: IgnorePointer(
                         ignoring: !_showNotifications,
                         child: _NotificationsPanel(
-                          role: _role,
+                          records: _notificationRead,
                           onSeeMore: _showNotificationHistory,
                         ),
                       ),
@@ -632,18 +696,17 @@ class _TopBarState extends State<_TopBar> {
 
 class _NotificationsPanel extends StatelessWidget {
   const _NotificationsPanel({
-    required this.role,
+    required this.records,
     required this.onSeeMore,
     this.isBottomSheet = false,
   });
 
-  final UserRole role;
+  final Future<List<_NotificationRecord>>? records;
   final VoidCallback onSeeMore;
   final bool isBottomSheet;
 
   @override
   Widget build(BuildContext context) {
-    final staffNotifications = role == UserRole.staff;
     return Material(
       elevation: 4,
       shadowColor: Colors.black.withValues(alpha: 0.16),
@@ -661,81 +724,47 @@ class _NotificationsPanel extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Text(
-                      'Notifications',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    const Spacer(),
-                    Text(
-                      '3 new',
-                      style: TextStyle(
-                        color: AppColors.csunRed,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
+                Text(
+                  'Notifications',
+                  style: Theme.of(context).textTheme.titleLarge,
                 ),
                 const SizedBox(height: 8),
                 const Divider(height: 1),
                 Flexible(
-                  child: ListView(
-                    shrinkWrap: true,
-                    children: staffNotifications
-                        ? const [
+                  child: FutureBuilder<List<_NotificationRecord>>(
+                    future: records,
+                    builder: (context, snapshot) {
+                      if (snapshot.hasError) {
+                        return const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: Text('Could not load equipment updates.'),
+                        );
+                      }
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return const LinearProgressIndicator();
+                      }
+                      final items =
+                          snapshot.data ?? const <_NotificationRecord>[];
+                      if (items.isEmpty) {
+                        return const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: Text('No equipment updates right now.'),
+                        );
+                      }
+                      return ListView(
+                        primary: false,
+                        shrinkWrap: true,
+                        children: [
+                          for (final item in items.take(3))
                             _NotificationItem(
-                              icon: Icons.warning_amber_outlined,
-                              title: 'Low availability',
-                              timeLabel: '5 hours ago',
-                              message:
-                                  'An equipment item has only one available '
-                                  'unit remaining. Review upcoming reservations.',
+                              icon: item.icon,
+                              title: item.title,
+                              timeLabel: item.ageLabel,
+                              message: item.message,
                             ),
-                            _NotificationItem(
-                              icon: Icons.build_outlined,
-                              title: 'Maintenance review needed',
-                              timeLabel: '3 days ago',
-                              message:
-                                  'It has been several days since this item '
-                                  'was marked as in maintenance. Review it now.',
-                            ),
-                            _NotificationItem(
-                              icon: Icons.assignment_return_outlined,
-                              title: 'Overdue return',
-                              timeLabel: '1 day ago',
-                              message:
-                                  'A checked-out item is past its return date. '
-                                  'Review the checkout and contact the student.',
-                            ),
-                          ]
-                        : const [
-                            _NotificationItem(
-                              icon: Icons.schedule_outlined,
-                              title: 'Pickup deadline approaching',
-                              timeLabel: '5 hours ago',
-                              message:
-                                  'Your Canon EOS R50 camera is ready for pickup. '
-                                  'Please collect it within 24 hours.',
-                            ),
-                            _NotificationItem(
-                              icon: Icons.assignment_return_outlined,
-                              title: 'Rental due soon',
-                              timeLabel: '5 hours ago',
-                              message:
-                                  'Your MacBook Pro rental is due in 3 days. '
-                                  'Return it to avoid late equipment fees.',
-                            ),
-                            _NotificationItem(
-                              icon: Icons.event_available_outlined,
-                              title: 'Reservation confirmed',
-                              timeLabel: '1 day ago',
-                              message:
-                                  'Your Sony Alpha camera reservation was '
-                                  'confirmed and is ready to view.',
-                            ),
-                          ],
+                        ],
+                      );
+                    },
                   ),
                 ),
                 const Divider(height: 20),
@@ -827,9 +856,9 @@ class _NotificationItem extends StatelessWidget {
 }
 
 class _NotificationHistoryDialog extends StatefulWidget {
-  const _NotificationHistoryDialog({required this.role});
+  const _NotificationHistoryDialog({required this.records});
 
-  final UserRole role;
+  final Future<List<_NotificationRecord>> records;
 
   @override
   State<_NotificationHistoryDialog> createState() =>
@@ -844,63 +873,9 @@ class _NotificationHistoryDialogState
   static const _filters = [
     'All',
     'Today',
-    'This week',
-    '10 days ago',
-    '30+ days ago',
-  ];
-
-  static const _notifications = [
-    _NotificationRecord(
-      icon: Icons.schedule_outlined,
-      title: 'Pickup deadline approaching',
-      message: 'Your Canon EOS R50 camera is ready for pickup. Please collect it within 24 hours.',
-      ageInHours: 5,
-    ),
-    _NotificationRecord(
-      icon: Icons.assignment_return_outlined,
-      title: 'Rental due soon',
-      message: 'Your MacBook Pro rental is due in 3 days. Return it to avoid late equipment fees.',
-      ageInHours: 5,
-    ),
-    _NotificationRecord(
-      icon: Icons.event_available_outlined,
-      title: 'Reservation confirmed',
-      message: 'Your Sony Alpha camera reservation was confirmed.',
-      ageInHours: 24,
-    ),
-    _NotificationRecord(
-      icon: Icons.assignment_turned_in_outlined,
-      title: 'Rental returned',
-      message: 'Your GoPro HERO rental was successfully checked in.',
-      ageInHours: 35 * 24,
-    ),
-  ];
-
-  static const _staffNotifications = [
-    _NotificationRecord(
-      icon: Icons.build_outlined,
-      title: 'Maintenance review needed',
-      message: 'It has been several days since this item was marked as in maintenance. Review it now.',
-      ageInHours: 3 * 24,
-    ),
-    _NotificationRecord(
-      icon: Icons.assignment_return_outlined,
-      title: 'Overdue return',
-      message: 'A checked-out item is past its return date. Review the checkout and contact the student.',
-      ageInHours: 24,
-    ),
-    _NotificationRecord(
-      icon: Icons.event_outlined,
-      title: 'Pickup scheduled soon',
-      message: 'A reservation pickup is scheduled soon. Confirm the item is available and ready.',
-      ageInHours: 5,
-    ),
-    _NotificationRecord(
-      icon: Icons.warning_amber_outlined,
-      title: 'Low availability',
-      message: 'An equipment item has only one available unit remaining. Review upcoming reservations.',
-      ageInHours: 5,
-    ),
+    'Last 7 days',
+    'Last 30 days',
+    'Older than 30 days',
   ];
 
   @override
@@ -909,11 +884,8 @@ class _NotificationHistoryDialogState
     super.dispose();
   }
 
-  List<_NotificationRecord> get _filteredNotifications {
+  List<_NotificationRecord> _filter(List<_NotificationRecord> notifications) {
     final query = _searchController.text.trim().toLowerCase();
-    final notifications = widget.role == UserRole.staff
-        ? _staffNotifications
-        : _notifications;
 
     final filtered = notifications.where((notification) {
       final matchesSearch =
@@ -923,11 +895,9 @@ class _NotificationHistoryDialogState
       final matchesDate = switch (_selectedFilter) {
         'All' => true,
         'Today' => notification.ageInHours < 24,
-        'This week' => notification.ageInHours <= 7 * 24,
-        '10 days ago' =>
-          notification.ageInHours > 7 * 24 &&
-              notification.ageInHours <= 10 * 24,
-        '30+ days ago' => notification.ageInHours > 30 * 24,
+        'Last 7 days' => notification.ageInHours <= 7 * 24,
+        'Last 30 days' => notification.ageInHours <= 30 * 24,
+        'Older than 30 days' => notification.ageInHours > 30 * 24,
         _ => true,
       };
 
@@ -939,8 +909,6 @@ class _NotificationHistoryDialogState
 
   @override
   Widget build(BuildContext context) {
-    final notifications = _filteredNotifications;
-
     return Dialog(
       backgroundColor: const Color(0xFFFCFCFD),
       elevation: 3,
@@ -995,24 +963,35 @@ class _NotificationHistoryDialogState
                 ),
               ),
               const SizedBox(height: 12),
-              SizedBox(
-                height: 360,
-                child: notifications.isEmpty
-                    ? const Center(
+              Flexible(
+                child: FutureBuilder<List<_NotificationRecord>>(
+                  future: widget.records,
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError) {
+                      return const Center(
+                        child: Text('Could not load equipment updates.'),
+                      );
+                    }
+                    if (!snapshot.hasData) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    final notifications = _filter(snapshot.data!);
+                    if (notifications.isEmpty) {
+                      return const Center(
                         child: Text('No notifications match your filters.'),
-                      )
-                    : ListView.separated(
-                        primary: false,
-                        padding: EdgeInsets.zero,
-                        itemCount: notifications.length,
-                        separatorBuilder: (_, _) => const Divider(height: 1),
-                        itemBuilder: (context, index) {
-                          final notification = notifications[index];
-                          return _NotificationHistoryItem(
-                            notification: notification,
-                          );
-                        },
+                      );
+                    }
+                    return ListView.separated(
+                      primary: false,
+                      padding: EdgeInsets.zero,
+                      itemCount: notifications.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (_, index) => _NotificationHistoryItem(
+                        notification: notifications[index],
                       ),
+                    );
+                  },
+                ),
               ),
             ],
           ),
@@ -1051,7 +1030,7 @@ class _NotificationHistoryItem extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  _notificationAgeLabel(notification.ageInHours),
+                  notification.ageLabel,
                   style: const TextStyle(color: AppColors.muted, fontSize: 11),
                 ),
               ],
@@ -1060,21 +1039,6 @@ class _NotificationHistoryItem extends StatelessWidget {
         ],
       ),
     );
-  }
-
-  String _notificationAgeLabel(int ageInHours) {
-    if (ageInHours < 24) {
-      if (ageInHours == 1) return '1 hour ago';
-      return '$ageInHours hours ago';
-    }
-    final ageInDays = ageInHours ~/ 24;
-    if (ageInDays == 0) {
-      return 'Today';
-    }
-    if (ageInDays == 1) {
-      return '1 day ago';
-    }
-    return '$ageInDays days ago';
   }
 }
 
@@ -1090,6 +1054,14 @@ class _NotificationRecord {
   final String title;
   final String message;
   final int ageInHours;
+
+  String get ageLabel {
+    if (ageInHours == 0) return 'Today';
+    if (ageInHours == 1) return '1 hour ago';
+    if (ageInHours < 24) return '$ageInHours hours ago';
+    final days = ageInHours ~/ 24;
+    return days == 1 ? '1 day ago' : '$days days ago';
+  }
 }
 
 class _Destination {

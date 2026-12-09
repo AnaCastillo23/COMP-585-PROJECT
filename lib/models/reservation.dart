@@ -1,3 +1,5 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 enum ReservationStatus { pendingPickup, fulfilled, expired, cancelled }
 
 class Reservation {
@@ -38,6 +40,27 @@ class Reservation {
   final DateTime reservedAt;
   final DateTime pickupDeadline;
   final ReservationStatus status;
+
+  /// Firestore holds are keyed by the physical equipment unit ID.
+  static Reservation? fromFirestore(String unitId, Map<String, dynamic> data) {
+    final studentUid = data['studentUid'];
+    final equipmentId = data['equipmentId'];
+    final equipmentName = data['equipmentName'];
+    final createdAt = data['createdAt'];
+    if (studentUid is! String ||
+        equipmentId is! String ||
+        equipmentName is! String ||
+        createdAt is! Timestamp) {
+      return null;
+    }
+    return Reservation.create(
+      id: unitId,
+      studentUid: studentUid,
+      equipmentId: equipmentId,
+      equipmentName: equipmentName,
+      reservedAt: createdAt.toDate(),
+    );
+  }
 
   bool isExpiredAt(DateTime currentTime) {
     return status == ReservationStatus.pendingPickup &&

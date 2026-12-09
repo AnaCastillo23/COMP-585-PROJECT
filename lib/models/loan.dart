@@ -36,13 +36,15 @@ class Loan {
     final d = doc.data()!;
     final checkedOutAt =
         (d['checkedOutAt'] as Timestamp?)?.toDate() ?? DateTime.now();
-    final dueAt = DateTime(
-      checkedOutAt.year,
-      checkedOutAt.month,
-      checkedOutAt.day + 14,
-      23,
-      59,
-    );
+    final dueAt =
+        (d['dueAt'] as Timestamp?)?.toDate() ??
+        DateTime(
+          checkedOutAt.year,
+          checkedOutAt.month,
+          checkedOutAt.day + 14,
+          23,
+          59,
+        );
     return Loan(
       id: doc.id,
       studentUid: d['studentUid'] as String,

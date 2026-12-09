@@ -8,6 +8,7 @@ import '../../models/equipment.dart';
 import '../../models/loan.dart';
 import '../../models/reservation.dart';
 import '../../models/waitlist_entry.dart';
+import '../../services/equipment_service.dart';
 import '../../services/reservation_service.dart';
 import '../../widgets/equipment_card.dart';
 import '../../widgets/equipment_reservation_flow.dart';
@@ -21,6 +22,7 @@ class StudentDashboardScreen extends StatefulWidget {
     super.key,
     required this.onBrowseAll,
     this.reservationService,
+    this.equipmentService,
     this.loanStream,
     this.studentUid = 'prototype-student',
     this.checkFirstLoginTutorial = true,
@@ -30,6 +32,7 @@ class StudentDashboardScreen extends StatefulWidget {
   final bool checkFirstLoginTutorial;
   final VoidCallback onBrowseAll;
   final ReservationService? reservationService;
+  final EquipmentService? equipmentService;
   final Stream<List<Loan>>? loanStream;
   final String studentUid;
   final String userName;
@@ -42,9 +45,16 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
   late final ReservationService _reservationService;
   late final Stream<List<Loan>> _loanStream =
       widget.loanStream ?? const Stream<List<Loan>>.empty();
+  StreamSubscription<List<Reservation>>? _reservationSub;
+  StreamSubscription<List<Equipment>>? _inventorySub;
+  Timer? _clock;
 
   List<Reservation> _reservations = [];
   List<WaitlistEntry> _waitlistEntries = [];
+  bool _holdLoadFailed = false;
+  bool _waitlistLoadFailed = false;
+  bool _inventoryLoadFailed = false;
+  List<Equipment>? _inventory;
 
   @override
   void initState() {
@@ -53,38 +63,76 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
     _reservationService =
         widget.reservationService ?? InMemoryReservationService.shared;
 
+    if (widget.equipmentService case final inventory?) {
+      _inventorySub = inventory.watchEquipment().listen(
+        (items) {
+          if (mounted) {
+            setState(() {
+              _inventory = items;
+              _inventoryLoadFailed = false;
+            });
+          }
+        },
+        onError: (Object _) {
+          if (mounted) setState(() => _inventoryLoadFailed = true);
+        },
+      );
+    } else {
+      _inventory = mockEquipment;
+    }
+    _reservationSub = _reservationService
+        .watchReservationsForStudent(widget.studentUid)
+        .listen(
+          (reservations) {
+            if (!mounted) return;
+            setState(() {
+              _reservations = reservations;
+              _holdLoadFailed = false;
+            });
+            if (_waitlistEntries.isNotEmpty) _handleRequestsChanged();
+          },
+          onError: (Object _) {
+            if (mounted) setState(() => _holdLoadFailed = true);
+          },
+        );
     _reservationService.addListener(_handleRequestsChanged);
-    unawaited(_loadStudentRequests());
+    _handleRequestsChanged();
+    _clock = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (!mounted) return;
+      setState(() {});
+      if (_waitlistEntries.isNotEmpty) _handleRequestsChanged();
+    });
 
     unawaited(_maybeShowTutorial());
   }
 
   @override
   void dispose() {
+    unawaited(_reservationSub?.cancel());
+    unawaited(_inventorySub?.cancel());
+    _clock?.cancel();
     _reservationService.removeListener(_handleRequestsChanged);
     super.dispose();
   }
 
   void _handleRequestsChanged() {
-    unawaited(_loadStudentRequests());
+    unawaited(_loadWaitlist());
   }
 
-  Future<void> _loadStudentRequests() async {
-    final reservations = await _reservationService.getReservationsForStudent(
-      widget.studentUid,
-    );
-
-    final waitlistEntries = await _reservationService
-        .getWaitlistEntriesForStudent(widget.studentUid);
-
-    if (!mounted) {
-      return;
+  Future<void> _loadWaitlist() async {
+    try {
+      final entries = await _reservationService.getWaitlistEntriesForStudent(
+        widget.studentUid,
+      );
+      if (mounted) {
+        setState(() {
+          _waitlistEntries = entries;
+          _waitlistLoadFailed = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _waitlistLoadFailed = true);
     }
-
-    setState(() {
-      _reservations = reservations;
-      _waitlistEntries = waitlistEntries;
-    });
   }
 
   Future<void> _maybeShowTutorial() async {
@@ -144,6 +192,8 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
               onBrowseAll: widget.onBrowseAll,
               onRequestEquipment: _requestEquipment,
               activeRequestCount: activeRequestCount,
+              inventory: _inventory,
+              inventoryLoadFailed: _inventoryLoadFailed,
               checkedOutLoans: activeLoans,
               loanLoading: loanLoading,
               loanLoadFailed: snapshot.hasError,
@@ -155,6 +205,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
               activeLoans: activeLoans,
               loanLoading: loanLoading,
               loanLoadFailed: snapshot.hasError,
+              requestLoadFailed: _holdLoadFailed || _waitlistLoadFailed,
             );
 
             return SingleChildScrollView(
@@ -235,6 +286,8 @@ class _DashboardContent extends StatelessWidget {
     required this.onBrowseAll,
     required this.onRequestEquipment,
     required this.activeRequestCount,
+    required this.inventory,
+    required this.inventoryLoadFailed,
     required this.checkedOutLoans,
     required this.loanLoading,
     required this.loanLoadFailed,
@@ -243,17 +296,18 @@ class _DashboardContent extends StatelessWidget {
   final VoidCallback onBrowseAll;
   final ValueChanged<Equipment> onRequestEquipment;
   final int activeRequestCount;
+  final List<Equipment>? inventory;
+  final bool inventoryLoadFailed;
   final List<Loan> checkedOutLoans;
   final bool loanLoading;
   final bool loanLoadFailed;
 
   @override
   Widget build(BuildContext context) {
-    final availableItemCount = mockEquipment.fold<int>(
-      0,
-      (total, equipment) => total + equipment.availableUnits,
-    );
-
+    final availableItemCount = inventory
+        ?.where((item) => item.isAvailable)
+        .length;
+    final featured = inventory?.take(3).toList() ?? const <Equipment>[];
     final dueSoonCount = checkedOutLoans
         .where((loan) => loan.dueAt.difference(DateTime.now()).inHours <= 120)
         .length;
@@ -265,11 +319,11 @@ class _DashboardContent extends StatelessWidget {
           spacing: 12,
           runSpacing: 12,
           children: [
-            // _StatCard(
-            //   label: 'Available items',
-            //   value: '$availableItemCount',
-            //   icon: Icons.inventory_2_outlined,
-            // ),
+            _StatCard(
+              label: 'Available items',
+              value: availableItemCount?.toString() ?? '—',
+              icon: Icons.inventory_2_outlined,
+            ),
             _StatCard(
               label: 'Checked out',
               value: loanLoading || loanLoadFailed
@@ -284,7 +338,7 @@ class _DashboardContent extends StatelessWidget {
             ),
             _StatCard(
               label: 'Due soon',
-              value: '$dueSoonCount',
+              value: loanLoading || loanLoadFailed ? '—' : '$dueSoonCount',
               icon: Icons.schedule_outlined,
             ),
           ],
@@ -311,36 +365,43 @@ class _DashboardContent extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final columns = constraints.maxWidth >= 820
-                ? 3
-                : constraints.maxWidth >= 520
-                ? 2
-                : 1;
+        if (inventoryLoadFailed)
+          const Text('Could not load equipment. Try Browse.')
+        else if (inventory == null)
+          const LinearProgressIndicator()
+        else if (featured.isEmpty)
+          const Text('There is no equipment in the catalog yet.')
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final columns = constraints.maxWidth >= 820
+                  ? 3
+                  : constraints.maxWidth >= 520
+                  ? 2
+                  : 1;
 
-            return GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: 3,
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: columns,
-                crossAxisSpacing: 16,
-                mainAxisSpacing: 16,
-                mainAxisExtent: 336,
-              ),
-              itemBuilder: (context, index) {
-                final equipment = mockEquipment[index];
+              return GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: featured.length,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  crossAxisSpacing: 16,
+                  mainAxisSpacing: 16,
+                  mainAxisExtent: 336,
+                ),
+                itemBuilder: (context, index) {
+                  final equipment = featured[index];
 
-                return EquipmentCard(
-                  equipment: equipment,
-                  onReserve: () => onRequestEquipment(equipment),
-                  isFeatured: true,
-                );
-              },
-            );
-          },
-        ),
+                  return EquipmentCard(
+                    equipment: equipment,
+                    onReserve: () => onRequestEquipment(equipment),
+                    isFeatured: true,
+                  );
+                },
+              );
+            },
+          ),
       ],
     );
   }
@@ -412,6 +473,7 @@ class _EquipmentSummaryPanel extends StatelessWidget {
     required this.activeLoans,
     required this.loanLoading,
     required this.loanLoadFailed,
+    required this.requestLoadFailed,
   });
 
   final List<Reservation> reservations;
@@ -419,6 +481,7 @@ class _EquipmentSummaryPanel extends StatelessWidget {
   final List<Loan> activeLoans;
   final bool loanLoading;
   final bool loanLoadFailed;
+  final bool requestLoadFailed;
 
   @override
   Widget build(BuildContext context) {
@@ -454,6 +517,11 @@ class _EquipmentSummaryPanel extends StatelessWidget {
             style: TextStyle(color: AppColors.muted),
           ),
           const SizedBox(height: 16),
+          if (requestLoadFailed)
+            const Text(
+              'Some equipment requests could not be loaded.',
+              style: TextStyle(color: AppColors.csunRed),
+            ),
           if (loanLoading)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
@@ -486,10 +554,12 @@ class _EquipmentSummaryPanel extends StatelessWidget {
   }
 
   List<_EquipmentAction> _buildSortedActions() {
+    final now = DateTime.now();
     final actions = <_EquipmentAction>[
       for (final loan in activeLoans) _EquipmentAction.fromLoan(loan),
       for (final reservation in reservations)
-        if (reservation.status == ReservationStatus.pendingPickup)
+        if (reservation.status == ReservationStatus.pendingPickup &&
+            !reservation.isExpiredAt(now))
           _EquipmentAction.fromReservation(reservation),
       for (final entry in waitlistEntries) _EquipmentAction.fromWaitlist(entry),
     ];
@@ -622,7 +692,10 @@ class _EquipmentSummaryItem extends StatelessWidget {
       case _EquipmentActionType.waitlist:
         icon = Icons.format_list_numbered;
         color = const Color(0xFF1565C0);
-        statusText = 'Waitlist position #${action.waitlistPosition}';
+        final position = action.waitlistPosition ?? 0;
+        statusText = position > 0
+            ? 'Waitlist position #$position'
+            : 'On waitlist';
     }
 
     return Row(
