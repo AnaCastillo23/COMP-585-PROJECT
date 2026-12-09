@@ -12,6 +12,51 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'staff';
     }
 
+    function isStudent(uid) {
+      return isSignedIn()
+        && get(/databases/$(database)/documents/users/$(uid)).data.role == 'student';
+    }
+
+    function holdPath(unitId) {
+      return /databases/$(database)/documents/reservations/$(unitId);
+    }
+
+    function slotPath(unitId) {
+      return /databases/$(database)/documents/reservationSlots/$(unitId);
+    }
+
+    function reservationKeyPath(uid, equipmentId) {
+      return /databases/$(database)/documents/studentReservationKeys/$(uid)/equipment/$(equipmentId);
+    }
+
+    function waitlistPath(equipmentId, uid) {
+      let id = equipmentId + '_' + uid;
+      return /databases/$(database)/documents/waitlist/$(id);
+    }
+
+    function queueTicketPath(equipmentId, ticketId) {
+      return /databases/$(database)/documents/waitlistQueues/$(equipmentId)/positions/$(ticketId);
+    }
+
+    function keyIsLive(key) {
+      return key.createdAt + duration.value(24, 'h') > request.time
+        && exists(slotPath(key.unitId))
+        && get(slotPath(key.unitId)).data.createdAt == key.createdAt;
+    }
+
+    function hasActiveReservation(equipmentId, uid) {
+      let key = reservationKeyPath(uid, equipmentId);
+      return exists(key) && keyIsLive(get(key).data);
+    }
+
+    function canCheckOutHold(unitId, studentUid) {
+      let path = holdPath(unitId);
+      return !exists(path)
+        || ((!existsAfter(path) && !existsAfter(slotPath(unitId)))
+          && (get(path).data.studentUid == studentUid
+            || get(path).data.createdAt + duration.value(24, 'h') <= request.time));
+    }
+
     // One doc per student ID. Create-only, so an ID can never be reassigned.
     match /studentIds/{studentId} {
       allow create: if isSignedIn()
@@ -77,6 +122,9 @@ service cloud.firestore {
       // Created in the same write that marks the unit unavailable.
       allow create: if isStaff()
         && request.resource.data.returnedAt == null
+        && request.resource.data.checkedOutAt == request.time
+        && get(/databases/$(database)/documents/equipmentUnits/$(request.resource.data.unitId)).data.status == 'available'
+        && canCheckOutHold(request.resource.data.unitId, request.resource.data.studentUid)
         && getAfter(/databases/$(database)/documents/equipmentUnits/$(request.resource.data.unitId)).data.status == 'unavailable';
 
       // The only allowed change: stamping returnedAt on an open loan.
@@ -98,79 +146,127 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // A 24-hour hold on one unit. Doc ID = unit ID, so only one hold per unit.
+    // Private pickup record. Availability is exposed separately without a UID.
     match /reservations/{unitId} {
-      allow read: if isSignedIn();
+      allow get: if isStaff()
+        || (isSignedIn() && (resource == null || resource.data.studentUid == request.auth.uid));
+      allow list: if isStaff() || (isSignedIn() && resource.data.studentUid == request.auth.uid);
 
-      // A student can create a hold only if the unit is available and any
-      // previous hold on it is more than 24 hours old.
-      allow create, update: if isSignedIn()
-        && request.resource.data.keys().hasOnly(
+      function validHold() {
+        let hold = request.resource.data;
+        let unit = get(/databases/$(database)/documents/equipmentUnits/$(unitId)).data;
+        let key = getAfter(reservationKeyPath(hold.studentUid, hold.equipmentId)).data;
+        let slot = getAfter(slotPath(unitId)).data;
+        return hold.keys().hasOnly(
              ['studentUid', 'equipmentId', 'equipmentName', 'unitId', 'createdAt'])
-        && request.resource.data.studentUid == request.auth.uid
-        && request.resource.data.unitId == unitId
-        && request.resource.data.createdAt == request.time
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'student'
-        && get(/databases/$(database)/documents/equipmentUnits/$(unitId)).data.status == 'available'
-        && (resource == null
+          && hold.studentUid is string
+          && hold.equipmentId is string
+          && hold.unitId == unitId
+          && hold.createdAt == request.time
+          && unit.status == 'available'
+          && unit.equipmentId == hold.equipmentId
+          && hold.equipmentName == get(/databases/$(database)/documents/equipment/$(hold.equipmentId)).data.name
+          && slot.equipmentId == hold.equipmentId && slot.createdAt == request.time
+          && key.unitId == unitId && key.createdAt == request.time
+          && !existsAfter(waitlistPath(hold.equipmentId, hold.studentUid))
+          && (resource == null
             || resource.data.createdAt + duration.value(24, 'h') <= request.time);
+      }
 
-      // The student can cancel their own hold; staff can clear any hold
-      // (this is how a pickup consumes it).
+      function staffOfferingPickup() {
+        let hold = request.resource.data;
+        return isStaff() && isStudent(hold.studentUid)
+          && get(waitlistPath(hold.equipmentId, hold.studentUid)).data.studentRefId == hold.studentUid;
+      }
+
+      allow create, update: if isSignedIn()
+        && ((request.resource.data.studentUid == request.auth.uid
+              && isStudent(request.auth.uid)) || staffOfferingPickup())
+        && validHold();
+
+      // Staff checkout and inventory cleanup remove both docs together.
       allow delete: if isStaff()
-        || (isSignedIn() && resource.data.studentUid == request.auth.uid);
+        || (isSignedIn() && resource.data.studentUid == request.auth.uid
+          && !existsAfter(slotPath(unitId)));
     }
-      match /waitlist/{entryId} {
-      // Any signed-in user can read, since students need the queue to see
-      // their position.
+
+    // Signed-in catalog readers only see the anonymous unit availability.
+    match /reservationSlots/{unitId} {
       allow read: if isSignedIn();
-
-      // Staff can add any student; students can add only themselves.
-      allow create: if isSignedIn()
-        && request.resource.data.keys().hasOnly([
-          'equipmentId',
-          'equipmentName',
-          'studentRefId',
-          'name',
-          'email',
-          'createdAt'
-        ])
-        && request.resource.data.equipmentId is string
-        && request.resource.data.equipmentName is string
-        && request.resource.data.studentRefId is string
-        && request.resource.data.name is string
-        && request.resource.data.email is string
+      allow create, update: if isSignedIn()
+        && request.resource.data.keys().hasOnly(['equipmentId', 'createdAt'])
         && request.resource.data.createdAt == request.time
-        && entryId == (
-          request.resource.data.equipmentId
-          + '_'
-          + request.resource.data.studentRefId
-        )
-        && exists(
-          /databases/$(database)/documents/equipment/$(request.resource.data.equipmentId)
-        )
-        && exists(
-          /databases/$(database)/documents/users/$(request.resource.data.studentRefId)
-        )
-        && (
-          isStaff()
-          || (
-            request.resource.data.studentRefId == request.auth.uid
-            && get(
-              /databases/$(database)/documents/users/$(request.auth.uid)
-            ).data.role == 'student'
-          )
-        );
+        && (getAfter(holdPath(unitId)).data.studentUid == request.auth.uid || isStaff())
+        && getAfter(holdPath(unitId)).data.equipmentId == request.resource.data.equipmentId
+        && getAfter(holdPath(unitId)).data.createdAt == request.time;
+      allow delete: if isStaff() || (isSignedIn()
+        && get(holdPath(unitId)).data.studentUid == request.auth.uid
+        && !existsAfter(holdPath(unitId)));
+    }
 
-      // Only staff can modify an existing entry.
-      allow update: if isStaff();
+    // One live hold per student per equipment type, including simultaneous
+    // requests from multiple devices. A consumed/expired pointer is reusable.
+    match /studentReservationKeys/{uid}/equipment/{equipmentId} {
+      function priorHoldStillActive() {
+        return resource != null && keyIsLive(resource.data);
+      }
 
-      // Staff can remove any entry; students can remove their own.
-      allow delete: if isStaff()
-        || (
-          isSignedIn()
-          && resource.data.studentRefId == request.auth.uid
-        );
+      allow get: if isStaff() || (isSignedIn() && request.auth.uid == uid);
+      allow create, update: if isSignedIn() && (request.auth.uid == uid || isStaff())
+        && request.resource.data.keys().hasOnly(['unitId', 'createdAt'])
+        && request.resource.data.unitId is string
+        && request.resource.data.createdAt == request.time
+        && getAfter(holdPath(request.resource.data.unitId)).data.studentUid == uid
+        && getAfter(holdPath(request.resource.data.unitId)).data.equipmentId == equipmentId
+        && getAfter(holdPath(request.resource.data.unitId)).data.createdAt == request.time
+        && !priorHoldStillActive();
+    }
+    match /waitlist/{entryId} {
+      allow get: if isStaff()
+        || (isSignedIn() && (resource == null || resource.data.studentRefId == request.auth.uid));
+      allow list: if isStaff()
+        || (isSignedIn() && resource.data.studentRefId == request.auth.uid);
+
+      function validEntry() {
+        let entry = request.resource.data;
+        return entry.keys().hasOnly([
+            'equipmentId', 'equipmentName', 'studentRefId', 'ticketId', 'createdAt'
+          ])
+          && entry.equipmentId is string
+          && entry.studentRefId is string
+          && entry.ticketId.matches('[A-Za-z0-9]{20}')
+          && entryId == entry.equipmentId + '_' + entry.studentRefId
+          && entry.createdAt == request.time
+          && entry.equipmentName == get(/databases/$(database)/documents/equipment/$(entry.equipmentId)).data.name
+          && isStudent(entry.studentRefId)
+          && !hasActiveReservation(entry.equipmentId, entry.studentRefId)
+          && getAfter(queueTicketPath(entry.equipmentId, entry.ticketId)).data.createdAt == request.time;
+      }
+
+      allow create: if isSignedIn()
+        && (request.resource.data.studentRefId == request.auth.uid || isStaff())
+        && validEntry();
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && (resource.data.studentRefId == request.auth.uid || isStaff())
+        && (!('ticketId' in resource.data)
+            || !existsAfter(queueTicketPath(resource.data.equipmentId, resource.data.ticketId)));
+    }
+
+    // Anonymous queue metadata. Only membership counts are used by students.
+    match /waitlistQueues/{equipmentId}/positions/{ticketId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly(['createdAt'])
+        && request.resource.data.createdAt == request.time
+        && (isStaff() || (
+          getAfter(waitlistPath(equipmentId, request.auth.uid)).data.ticketId == ticketId
+          && getAfter(waitlistPath(equipmentId, request.auth.uid)).data.createdAt == request.time
+        ));
+      allow update: if false;
+      allow delete: if isStaff() || (isSignedIn()
+        && get(waitlistPath(equipmentId, request.auth.uid)).data.ticketId == ticketId
+        && !existsAfter(waitlistPath(equipmentId, request.auth.uid)));
     }
 
     match /equipmentGuides/{equipmentId} {

@@ -3,7 +3,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../core/theme/app_theme.dart';
+import '../core/utils/lending_codes.dart';
 import '../models/user_role.dart';
+import '../widgets/lending_qr.dart';
 import 'student/tutorial_screen.dart';
 
 class ProfileScreen extends StatelessWidget {
@@ -96,6 +98,16 @@ class ProfileScreen extends StatelessWidget {
                         subtitle: Text(_maskedId(studentId)),
                       ),
                       const SizedBox(height: 12),
+                      if (data?['role'] == 'student')
+                        OutlinedButton.icon(
+                          onPressed: () => showLendingQr(
+                            context,
+                            kind: LendingCodeKind.student,
+                            id: user.uid,
+                          ),
+                          icon: const Icon(Icons.qr_code_2),
+                          label: const Text('Show student QR'),
+                        ),
                       OutlinedButton.icon(
                         onPressed: () => showTutorial(context),
                         icon: const Icon(Icons.school_outlined),

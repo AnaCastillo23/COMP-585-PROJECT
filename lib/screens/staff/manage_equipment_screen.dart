@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/lending_codes.dart';
 import '../../models/equipment.dart';
 import '../../services/equipment_service.dart';
 import '../../widgets/equipment_image.dart';
+import '../../widgets/lending_qr.dart';
+import 'equipment_detail_screen.dart';
 import 'equipment_form_dialog.dart';
 
 (Color, Color) _statusColors(EquipmentStatus status) => switch (status) {
@@ -109,6 +112,7 @@ class _ManageEquipmentScreenState extends State<ManageEquipmentScreen> {
   }
 
   Future<void> _showItemDetails(Equipment item) {
+    final navigator = Navigator.of(context);
     return showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -189,6 +193,15 @@ class _ManageEquipmentScreenState extends State<ManageEquipmentScreen> {
           ),
         ),
         actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              navigator.push(MaterialPageRoute<void>(builder: (_) =>
+                EquipmentDetailScreen(equipment: item, equipmentService: _service),
+              ));
+            },
+            child: const Text('Waitlist & care guide'),
+          ),
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
             child: const Text('Close'),
@@ -987,6 +1000,15 @@ class _UnitsTable extends StatelessWidget {
                       ),
                     ),
                   ),
+                ),
+                IconButton(
+                  tooltip: 'Show QR for ${units[index].id}',
+                  onPressed: () => showLendingQr(
+                    context,
+                    kind: LendingCodeKind.unit,
+                    id: units[index].id,
+                  ),
+                  icon: const Icon(Icons.qr_code_2),
                 ),
               ],
             ),

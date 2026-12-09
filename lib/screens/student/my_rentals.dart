@@ -33,8 +33,12 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
 
   List<Reservation> _reservations = [];
   List<WaitlistEntry> _waitlistEntries = [];
+  StreamSubscription<List<Reservation>>? _reservationSub;
+  Timer? _clock;
   bool _loadingReservations = true;
   bool _reservationLoadFailed = false;
+  bool _loadingWaitlist = true;
+  bool _waitlistLoadFailed = false;
 
   @override
   void initState() {
@@ -43,39 +47,60 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
     _reservationService =
         widget.reservationService ?? InMemoryReservationService.shared;
 
-    _reservationService.addListener(_handleReservationsChanged);
-    unawaited(_loadReservations());
+    _reservationSub = _reservationService
+        .watchReservationsForStudent(widget.studentUid)
+        .listen(
+          (reservations) {
+            if (!mounted) return;
+            setState(() {
+              _reservations = reservations;
+              _loadingReservations = false;
+              _reservationLoadFailed = false;
+            });
+            if (_waitlistEntries.isNotEmpty) _handleRequestsChanged();
+          },
+          onError: (Object _) {
+            if (!mounted) return;
+            setState(() {
+              _loadingReservations = false;
+              _reservationLoadFailed = true;
+            });
+          },
+        );
+    _reservationService.addListener(_handleRequestsChanged);
+    _handleRequestsChanged();
+    _clock = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (!mounted) return;
+      setState(() {});
+      if (_waitlistEntries.isNotEmpty) _handleRequestsChanged();
+    });
   }
 
   @override
   void dispose() {
-    _reservationService.removeListener(_handleReservationsChanged);
+    unawaited(_reservationSub?.cancel());
+    _clock?.cancel();
+    _reservationService.removeListener(_handleRequestsChanged);
     super.dispose();
   }
 
-  void _handleReservationsChanged() {
-    unawaited(_loadReservations());
+  void _handleRequestsChanged() {
+    unawaited(_loadWaitlist());
   }
 
-  Future<void> _loadReservations() async {
+  Future<void> _loadWaitlist() async {
     try {
-      final reservationsFuture = _reservationService.getReservationsForStudent(
-        widget.studentUid,
-      );
-      final waitlistEntriesFuture = _reservationService
+      final waitlistEntries = await _reservationService
           .getWaitlistEntriesForStudent(widget.studentUid);
-      final reservations = await reservationsFuture;
-      final waitlistEntries = await waitlistEntriesFuture;
 
       if (!mounted) {
         return;
       }
 
       setState(() {
-        _reservations = reservations;
         _waitlistEntries = waitlistEntries;
-        _loadingReservations = false;
-        _reservationLoadFailed = false;
+        _loadingWaitlist = false;
+        _waitlistLoadFailed = false;
       });
     } catch (_) {
       if (!mounted) {
@@ -83,77 +108,113 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
       }
 
       setState(() {
-        _loadingReservations = false;
-        _reservationLoadFailed = true;
+        _loadingWaitlist = false;
+        _waitlistLoadFailed = true;
       });
     }
   }
 
-  void _showReservationDetails(Reservation reservation) {
-    unawaited(
-      showDialog<void>(
-        context: context,
-        builder: (dialogContext) {
-          return AlertDialog(
-            backgroundColor: const Color(0xFFFCFCFD),
-            elevation: 2,
-            shadowColor: Colors.black.withValues(alpha: 0.1),
-            title: Text(reservation.equipmentName),
-            content: Text(
-              'Reservation: ${reservation.id}\n\n'
-              'Pickup deadline: '
-              '${_formatDateTime(reservation.pickupDeadline)}\n\n'
-              'Bring your student ID when picking up the equipment. '
-              'The two-week rental period begins after staff checks the item out.',
+  Future<void> _showReservationDetails(Reservation reservation) async {
+    final release = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFFFCFCFD),
+          elevation: 2,
+          shadowColor: Colors.black.withValues(alpha: 0.1),
+          title: Text(reservation.equipmentName),
+          content: Text(
+            'Reserved unit: ${reservation.id}\n\n'
+            'Pickup deadline: '
+            '${_formatDateTime(reservation.pickupDeadline)}\n\n'
+            'Bring your student ID when picking up the equipment. '
+            'The two-week rental period begins after staff checks the item out.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Cancel reservation'),
             ),
-            actions: [
-              FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('Done'),
-              ),
-            ],
-          );
-        },
-      ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Done'),
+            ),
+          ],
+        );
+      },
     );
+    if (release != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await _reservationService.cancelReservation(reservation);
+      if (mounted) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Reservation cancelled.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Could not cancel this reservation.')),
+        );
+      }
+    }
   }
 
-  void _showWaitlistDetails(WaitlistEntry entry) {
-    unawaited(
-      showDialog<void>(
-        context: context,
-        builder: (dialogContext) {
-          return AlertDialog(
-            backgroundColor: const Color(0xFFFCFCFD),
-            elevation: 2,
-            shadowColor: Colors.black.withValues(alpha: 0.1),
-            title: Text(entry.equipmentName),
-            content: Text(
-              'Waitlist request: ${entry.id}\n\n'
-              'Current position: #${entry.position}\n\n'
-              'You will be notified when equipment becomes available. '
-              'Your one-day pickup window begins only after an item is '
-              'assigned to you.',
+  Future<void> _showWaitlistDetails(WaitlistEntry entry) async {
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFFFCFCFD),
+          elevation: 2,
+          shadowColor: Colors.black.withValues(alpha: 0.1),
+          title: Text(entry.equipmentName),
+          content: Text(
+            '${entry.position > 0 ? 'Current position: #${entry.position}' : 'Position not available yet.'}\n\n'
+            'Check Pending Pickup here when staff offers you a unit. '
+            'Your 24-hour pickup window starts when a unit is offered.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Leave waitlist'),
             ),
-            actions: [
-              FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('Done'),
-              ),
-            ],
-          );
-        },
-      ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Done'),
+            ),
+          ],
+        );
+      },
     );
+    if (leave != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await _reservationService.leaveWaitlist(entry);
+      if (mounted) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Removed from waitlist.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Could not leave the waitlist.')),
+        );
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final now = DateTime.now();
     final pendingReservations =
         _reservations
             .where(
               (reservation) =>
-                  reservation.status == ReservationStatus.pendingPickup,
+                  reservation.status == ReservationStatus.pendingPickup &&
+                  !reservation.isExpiredAt(now),
             )
             .toList()
           ..sort(
@@ -261,9 +322,9 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
               const SizedBox(height: 28),
               Text('Waitlist', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 12),
-              if (_loadingReservations)
+              if (_loadingWaitlist)
                 const Center(child: CircularProgressIndicator())
-              else if (_reservationLoadFailed)
+              else if (_waitlistLoadFailed)
                 const _MessageCard(
                   icon: Icons.error_outline,
                   message: 'Waitlist requests could not be loaded.',
@@ -449,7 +510,9 @@ class _WaitlistCard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
-                  'Waitlist position #${entry.position}',
+                  entry.position > 0
+                      ? 'Waitlist position #${entry.position}'
+                      : 'On waitlist',
                   style: const TextStyle(
                     color: accent,
                     fontSize: 12,

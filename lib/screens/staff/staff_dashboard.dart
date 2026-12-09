@@ -12,8 +12,9 @@ import '../../services/equipment_service.dart';
 import '../../services/firestore_reservation_service.dart';
 import '../../services/loan_service.dart';
 import '../../services/reservation_service.dart';
-import 'checkout_screen.dart';
 import 'equipment_form_dialog.dart';
+import 'lending_dialogs.dart';
+import 'waitlist_ready_panel.dart';
 
 class StaffDashboardScreen extends StatelessWidget {
   const StaffDashboardScreen({
@@ -32,6 +33,7 @@ class StaffDashboardScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final service = equipmentService ?? FirestoreEquipmentService();
+    final reservations = reservationService ?? FirestoreReservationService.shared;
     final userName = this.userName.trim();
 
     return SingleChildScrollView(
@@ -50,11 +52,15 @@ class StaffDashboardScreen extends StatelessWidget {
           ),
           const SizedBox(height: 22),
           _StatsRow(service: service),
+          if (reservations is FirestoreReservationService)
+            WaitlistReadyPanel(
+              watch: reservations.watchReadyWaitlistPickups,
+              offerNext: reservations.offerNextPickup,
+            ),
           const SizedBox(height: 28),
           _QuickActions(
             service: service,
-            reservationService:
-                reservationService ?? FirestoreReservationService.shared,
+            reservationService: reservations,
             activityService: activityService ?? ActivityService(),
           ),
           const SizedBox(height: 28),
@@ -239,17 +245,14 @@ class _QuickActions extends StatelessWidget {
           _QuickActionTile(
             icon: Icons.assignment_return_outlined,
             title: 'Return',
-            description: 'Return equipment by unit ID',
+            description: 'Scan a unit or find its active checkout',
             onTap: () => showQuickReturnFlow(context: context, loans: loans),
           ),
           _QuickActionTile(
             icon: Icons.event_outlined,
             title: 'Reservations',
             description: 'View upcoming pickups',
-            onTap: () => showDialog<void>(
-              context: context,
-              builder: (_) => _ReservationsDialog(service: reservationService),
-            ),
+            onTap: () => _openReservations(context, loans),
           ),
           _QuickActionTile(
             icon: Icons.add_box_outlined,
@@ -281,7 +284,7 @@ class _QuickActions extends StatelessWidget {
             _FeaturedQuickAction(
               icon: Icons.add_shopping_cart,
               title: 'Start checkout',
-              description: 'Find a student by ID and check out equipment',
+              description: 'Scan or find a student, then choose a unit',
               onTap: () => _startCheckout(context, loans),
             ),
             const SizedBox(height: 12),
@@ -322,12 +325,27 @@ class _QuickActions extends StatelessWidget {
     );
   }
 
-  Future<void> _startCheckout(BuildContext context, LoanService loans) async {
+  Future<void> _openReservations(BuildContext context, LoanService loans) async {
+    final pickup = await showDialog<Reservation>(
+      context: context,
+      builder: (_) => _ReservationsDialog(service: reservationService),
+    );
+    if (pickup != null && context.mounted) {
+      await _startCheckout(context, loans, pickup: pickup);
+    }
+  }
+
+  Future<void> _startCheckout(
+    BuildContext context,
+    LoanService loans, {
+    Reservation? pickup,
+  }) async {
     try {
       final done = await showNewCheckoutDialog(
         context: context,
         equipmentService: service,
         loans: loans,
+        pickup: pickup,
       );
       if (done == true && context.mounted) {
         ScaffoldMessenger.of(context)
@@ -492,6 +510,8 @@ class _ReservationsDialog extends StatefulWidget {
 }
 
 class _ReservationsDialogState extends State<_ReservationsDialog> {
+  StreamSubscription<List<Reservation>>? _sub;
+  Timer? _clock;
   bool _loading = true;
   Object? _error;
   List<Reservation> _reservations = [];
@@ -499,45 +519,38 @@ class _ReservationsDialogState extends State<_ReservationsDialog> {
   @override
   void initState() {
     super.initState();
-    widget.service.addListener(_reload);
-    unawaited(_load());
+    _listen();
+    _clock = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   void dispose() {
-    widget.service.removeListener(_reload);
+    unawaited(_sub?.cancel());
+    _clock?.cancel();
     super.dispose();
   }
 
-  void _reload() => unawaited(_load());
-
-  Future<void> _load() async {
-    try {
-      final reservations = await widget.service.getAllReservations();
-      final now = DateTime.now();
-      final upcoming =
-          reservations
-              .where(
-                (reservation) =>
-                    reservation.status == ReservationStatus.pendingPickup &&
-                    !reservation.isExpiredAt(now),
-              )
-              .toList()
-            ..sort((a, b) => a.pickupDeadline.compareTo(b.pickupDeadline));
-
-      if (!mounted) return;
-      setState(() {
-        _reservations = upcoming;
-        _loading = false;
-        _error = null;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = error;
-      });
-    }
+  void _listen() {
+    unawaited(_sub?.cancel());
+    _sub = widget.service.watchAllReservations().listen(
+      (items) {
+        if (!mounted) return;
+        setState(() {
+          _reservations = items;
+          _loading = false;
+          _error = null;
+        });
+      },
+      onError: (Object error) {
+        if (!mounted) return;
+        setState(() {
+          _loading = false;
+          _error = error;
+        });
+      },
+    );
   }
 
   @override
@@ -545,6 +558,10 @@ class _ReservationsDialogState extends State<_ReservationsDialog> {
     final width = (MediaQuery.sizeOf(context).width - 72)
         .clamp(0.0, 560.0)
         .toDouble();
+    final now = DateTime.now();
+    final upcoming = _reservations.where((hold) =>
+        hold.status == ReservationStatus.pendingPickup && !hold.isExpiredAt(now),
+    ).toList();
 
     return AlertDialog(
       backgroundColor: Colors.white,
@@ -562,7 +579,7 @@ class _ReservationsDialogState extends State<_ReservationsDialog> {
                   style: const TextStyle(color: AppColors.csunRed),
                 ),
               )
-            : _reservations.isEmpty
+            : upcoming.isEmpty
             ? const Center(
                 child: Text(
                   'There are no upcoming pickups.',
@@ -570,10 +587,10 @@ class _ReservationsDialogState extends State<_ReservationsDialog> {
                 ),
               )
             : ListView.separated(
-                itemCount: _reservations.length,
+                itemCount: upcoming.length,
                 separatorBuilder: (context, index) => const Divider(height: 1),
                 itemBuilder: (context, index) {
-                  final reservation = _reservations[index];
+                  final reservation = upcoming[index];
                   final localizations = MaterialLocalizations.of(context);
                   final pickupDate = localizations.formatMediumDate(
                     reservation.pickupDeadline,
@@ -591,6 +608,8 @@ class _ReservationsDialogState extends State<_ReservationsDialog> {
                     subtitle: Text(
                       '${reservation.id}\nPickup by $pickupDate at $pickupTime',
                     ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).pop(reservation),
                     isThreeLine: true,
                   );
                 },
@@ -598,7 +617,7 @@ class _ReservationsDialogState extends State<_ReservationsDialog> {
       ),
       actions: [
         if (_error != null)
-          TextButton(onPressed: _load, child: const Text('Retry')),
+          TextButton(onPressed: _listen, child: const Text('Retry')),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Close'),
@@ -1693,19 +1712,17 @@ class _ActivityFilters extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final isWide = constraints.maxWidth >= 760;
-          final controls = [
-            Expanded(
-              flex: 2,
-              child: TextField(
-                controller: searchController,
-                onChanged: onSearchChanged,
-                decoration: const InputDecoration(
-                  hintText: 'Search activity or asset ID',
-                  prefixIcon: Icon(Icons.search, size: 20),
-                  contentPadding: EdgeInsets.symmetric(horizontal: 12),
-                ),
-              ),
+          final search = TextField(
+            controller: searchController,
+            onChanged: onSearchChanged,
+            decoration: const InputDecoration(
+              hintText: 'Search activity or asset ID',
+              prefixIcon: Icon(Icons.search, size: 20),
+              contentPadding: EdgeInsets.symmetric(horizontal: 12),
             ),
+          );
+          final controls = [
+            Expanded(flex: 2, child: search),
             const SizedBox(width: 12),
             Expanded(
               child: _ActivityDropdown(
@@ -1747,7 +1764,7 @@ class _ActivityFilters extends StatelessWidget {
 
           return Column(
             children: [
-              controls[0],
+              search,
               const SizedBox(height: 10),
               Row(children: [controls[2], controls[3], controls[4]]),
               const SizedBox(height: 10),

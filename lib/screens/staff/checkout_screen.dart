@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../../models/equipment.dart';
 import '../../models/loan.dart';
 import '../../services/equipment_service.dart';
 import '../../services/loan_service.dart';
+import 'lending_dialogs.dart';
 
 const _months = [
   'Jan',
@@ -23,104 +23,11 @@ const _months = [
 
 String _formatDate(DateTime d) => '${_months[d.month - 1]} ${d.day}, ${d.year}';
 
-Future<bool?> showNewCheckoutDialog({
-  required BuildContext context,
-  required EquipmentService equipmentService,
-  required LoanService loans,
-}) async {
-  final items = await equipmentService.watchEquipment().first;
-  if (!context.mounted) return null;
-
-  return showDialog<bool>(
-    context: context,
-    builder: (_) => _NewCheckoutDialog(items: items, loans: loans),
-  );
-}
-
-Future<void> showQuickReturnFlow({
-  required BuildContext context,
-  required LoanService loans,
-  List<Loan>? activeLoans,
-}) async {
-  late final List<Loan> loansToSearch;
-  try {
-    loansToSearch = activeLoans ?? await loans.watchActiveLoans().first;
-  } catch (error) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not load active loans: $error')),
-      );
-    }
-    return;
-  }
-  if (!context.mounted) return;
-
-  final loan = await showDialog<Loan>(
-    context: context,
-    builder: (_) => _QuickReturnDialog(activeLoans: loansToSearch),
-  );
-  if (loan == null || !context.mounted) return;
-
-  final status = await _confirmLoanReturn(context, loan);
-  if (status == null || !context.mounted) return;
-  await _completeLoanReturn(context, loans, loan, status);
-}
-
-Future<EquipmentStatus?> _confirmLoanReturn(BuildContext context, Loan loan) =>
-    showDialog<EquipmentStatus>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Return ${loan.unitId}?'),
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.transparent,
-        content: Text(
-          '${loan.equipmentName} from ${loan.studentName}. '
-          'Mark it as damaged if it needs maintenance.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Cancel'),
-          ),
-          OutlinedButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(EquipmentStatus.maintenance),
-            child: const Text('Return as damaged'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.csunRed),
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(EquipmentStatus.available),
-            child: const Text('Return'),
-          ),
-        ],
-      ),
-    );
-
-Future<void> _completeLoanReturn(
-  BuildContext context,
-  LoanService loans,
-  Loan loan,
-  EquipmentStatus status,
-) async {
-  try {
-    await loans.returnUnit(loan, unitStatusAfter: status);
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('${loan.unitId} returned')));
-  } catch (error) {
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Could not return ${loan.unitId}: $error')),
-    );
-  }
-}
-
 class CheckoutsScreen extends StatefulWidget {
   const CheckoutsScreen({super.key, this.equipmentService, this.loanService});
 
   final EquipmentService? equipmentService;
-  final LoanService? loanService;
+  final StaffLendingService? loanService;
 
   @override
   State<CheckoutsScreen> createState() => _CheckoutsScreenState();
@@ -133,7 +40,7 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
 
   late final EquipmentService _equipment =
       widget.equipmentService ?? FirestoreEquipmentService();
-  late final LoanService _loans = widget.loanService ?? LoanService();
+  late final StaffLendingService _loans = widget.loanService ?? LoanService();
 
   // Created once so typing in the search box doesn't restart the stream.
   late final Stream<List<Loan>> _stream = _loans.watchActiveLoans();
@@ -192,10 +99,9 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
     if (done == true && mounted) _showMessage('Checkout created');
   }
 
-  Future<void> _quickReturn(List<Loan> activeLoans) => showQuickReturnFlow(
+  Future<void> _quickReturn() => showQuickReturnFlow(
     context: context,
     loans: _loans,
-    activeLoans: activeLoans,
   );
 
   @override
@@ -265,7 +171,7 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
                       ),
                     ),
                     OutlinedButton.icon(
-                      onPressed: () => _quickReturn(all),
+                      onPressed: _quickReturn,
                       icon: const Icon(Icons.assignment_return, size: 16),
                       label: const Text('New Return'),
                       style: OutlinedButton.styleFrom(
@@ -340,144 +246,6 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
           );
         },
       ),
-    );
-  }
-}
-
-class _QuickReturnDialog extends StatefulWidget {
-  const _QuickReturnDialog({required this.activeLoans});
-
-  final List<Loan> activeLoans;
-
-  @override
-  State<_QuickReturnDialog> createState() => _QuickReturnDialogState();
-}
-
-class _QuickReturnDialogState extends State<_QuickReturnDialog> {
-  final _unitIdController = TextEditingController();
-  Loan? _match;
-  bool _searched = false;
-
-  @override
-  void dispose() {
-    _unitIdController.dispose();
-    super.dispose();
-  }
-
-  void _findLoan() {
-    final unitId = _unitIdController.text.trim().toLowerCase();
-    Loan? match;
-    if (unitId.isNotEmpty) {
-      for (final loan in widget.activeLoans) {
-        if (loan.unitId.trim().toLowerCase() == unitId) {
-          match = loan;
-          break;
-        }
-      }
-    }
-
-    setState(() {
-      _searched = true;
-      _match = match;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Return equipment'),
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.transparent,
-      content: SizedBox(
-        width: 400,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Scan or enter the equipment unit ID to find its active checkout.',
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _unitIdController,
-              autofocus: true,
-              textCapitalization: TextCapitalization.characters,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) => _findLoan(),
-              onChanged: (_) {
-                setState(() {
-                  _searched = false;
-                  _match = null;
-                });
-              },
-              decoration: const InputDecoration(
-                labelText: 'Equipment unit ID',
-                hintText: 'e.g. EQ-0430',
-                prefixIcon: Icon(Icons.qr_code_scanner),
-              ),
-            ),
-            if (_searched && _match == null) ...[
-              const SizedBox(height: 12),
-              Text(
-                _unitIdController.text.trim().isEmpty
-                    ? 'Enter a unit ID to search.'
-                    : 'No active checkout found for '
-                          '${_unitIdController.text.trim()}.',
-                style: const TextStyle(color: AppColors.csunRed),
-              ),
-            ],
-            if (_match case final loan?) ...[
-              const SizedBox(height: 16),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF7F8FA),
-                  border: Border.all(color: AppColors.border),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      loan.equipmentName,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Unit ID: ${loan.unitId}',
-                      style: const TextStyle(color: AppColors.muted),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Checked out to ${loan.studentName} '
-                      '(ID ${loan.studentId})',
-                      style: const TextStyle(color: AppColors.muted),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: AppColors.csunRed),
-          onPressed: _unitIdController.text.trim().isEmpty ? null : _findLoan,
-          child: const Text('Find item'),
-        ),
-        if (_match case final loan?)
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.csunRed),
-            onPressed: () => Navigator.of(context).pop(loan),
-            child: const Text('Continue to return'),
-          ),
-      ],
     );
   }
 }
@@ -778,278 +546,6 @@ class _CheckoutCompactRow extends StatelessWidget {
     );
   }
 }
-
-// ───────────────────────── New checkout dialog ─────────────────────────
-
-class _NewCheckoutDialog extends StatefulWidget {
-  const _NewCheckoutDialog({required this.items, required this.loans});
-
-  final List<Equipment> items;
-  final LoanService loans;
-
-  @override
-  State<_NewCheckoutDialog> createState() => _NewCheckoutDialogState();
-}
-
-class _NewCheckoutDialogState extends State<_NewCheckoutDialog> {
-  final _idController = TextEditingController();
-
-  StudentInfo? _student;
-  Equipment? _item;
-  EquipmentUnit? _unit;
-
-  bool _searching = false;
-  bool _saving = false;
-  String? _error;
-
-  @override
-  void dispose() {
-    _idController.dispose();
-    super.dispose();
-  }
-
-  List<Equipment> get _availableItems => widget.items
-      .where((e) => e.units.any((u) => u.status == EquipmentStatus.available))
-      .toList();
-
-  List<EquipmentUnit> get _availableUnits => _item == null
-      ? const []
-      : _item!.units
-            .where((u) => u.status == EquipmentStatus.available)
-            .toList();
-
-  DateTime get _dueAt {
-    final now = DateTime.now();
-    return DateTime(now.year, now.month, now.day + 14, 23, 59);
-  }
-
-  Future<void> _findStudent() async {
-    final id = _idController.text.trim();
-    if (!RegExp(r'^[0-9]{9}$').hasMatch(id)) {
-      setState(() => _error = 'Enter a 9-digit student ID.');
-      return;
-    }
-
-    setState(() {
-      _searching = true;
-      _error = null;
-      _student = null;
-    });
-    try {
-      final student = await widget.loans.findStudent(id);
-      if (!mounted) return;
-      setState(() {
-        _student = student;
-        if (student == null) _error = 'No user found.';
-      });
-    } catch (e) {
-      if (!mounted) return;
-      final message =
-          e.toString().contains('permission-denied') ||
-              e.toString().contains('Missing or insufficient permissions')
-          ? 'Lookup unavailable: staff permission to student records is required.'
-          : 'Lookup failed. Please try again.';
-      setState(() => _error = message);
-    } finally {
-      if (mounted) setState(() => _searching = false);
-    }
-  }
-
-  Future<void> _confirm() async {
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      await widget.loans.checkOut(
-        student: _student!,
-        item: _item!,
-        unit: _unit!,
-      );
-      if (!mounted) return;
-      Navigator.of(context).pop(true);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _saving = false;
-        _error = '$e';
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ready = _student != null && _item != null && _unit != null;
-
-    return AlertDialog(
-      title: const Text('New checkout'),
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.transparent,
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Step 1: student
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _idController,
-                      keyboardType: TextInputType.number,
-                      maxLength: 9,
-                      onSubmitted: (_) => _findStudent(),
-                      onChanged: (_) {
-                        setState(() {
-                          _student = null;
-                          _error = null;
-                          _item = null;
-                          _unit = null;
-                        });
-                      },
-                      decoration: const InputDecoration(
-                        labelText: 'Student ID',
-                        hintText: '9-digit CSUN ID',
-                        counterText: '',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.csunRed,
-                      ),
-                      onPressed: _searching ? null : _findStudent,
-                      child: _searching
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('Find'),
-                    ),
-                  ),
-                ],
-              ),
-              if (_student != null) ...[
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.check_circle,
-                      size: 18,
-                      color: Color(0xFF247A4A),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _student!.name,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-
-              // Step 2: equipment + unit (due date is fixed by the system)
-              if (_student != null) ...[
-                const SizedBox(height: 18),
-                if (_availableItems.isEmpty)
-                  const Text('No equipment is currently available.')
-                else ...[
-                  DropdownButtonFormField<Equipment>(
-                    initialValue: _item,
-                    isExpanded: true,
-                    hint: const Text('Choose equipment'),
-                    items: [
-                      for (final e in _availableItems)
-                        DropdownMenuItem(
-                          value: e,
-                          child: Text(
-                            '${e.name} (${e.countWithStatus(EquipmentStatus.available)} available)',
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                    ],
-                    onChanged: (e) => setState(() {
-                      _item = e;
-                      _unit = null;
-                    }),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<EquipmentUnit>(
-                    // New key per item so the unit picker resets.
-                    key: ValueKey(_item?.id),
-                    initialValue: _unit,
-                    isExpanded: true,
-                    hint: const Text('Choose unit'),
-                    items: [
-                      for (final u in _availableUnits)
-                        DropdownMenuItem(value: u, child: Text(u.id)),
-                    ],
-                    onChanged: _item == null
-                        ? null
-                        : (u) => setState(() => _unit = u),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.schedule_outlined,
-                        size: 18,
-                        color: AppColors.muted,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Due in two weeks: ${_formatDate(_dueAt)}',
-                        style: const TextStyle(color: AppColors.muted),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  _error!,
-                  style: const TextStyle(
-                    color: AppColors.csunRed,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: AppColors.csunRed),
-          onPressed: ready && !_saving ? _confirm : null,
-          child: _saving
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Text('Check out'),
-        ),
-      ],
-    );
-  }
-}
-
-// ───────────────────────── Shared bits ─────────────────────────
 
 class _Pill extends StatelessWidget {
   const _Pill({

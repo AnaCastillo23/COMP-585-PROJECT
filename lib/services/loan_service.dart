@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/equipment.dart';
 import '../models/loan.dart';
+import '../models/reservation.dart';
 import 'activity_service.dart';
 
 /// Minimal student info needed to start a checkout.
@@ -17,38 +18,34 @@ class StudentInfo {
   final String name;
 }
 
-class LoanService {
+abstract interface class StaffLendingService {
+  Future<StudentInfo?> findStudent(String csunId);
+  Future<StudentInfo?> findStudentByUid(String uid);
+  Future<List<StudentInfo>> suggestPastBorrowers(String prefix);
+  Stream<List<Loan>> watchActiveLoans();
+  Stream<List<Reservation>> watchCheckoutHolds();
+  Future<void> checkOut({
+    required StudentInfo student,
+    required Equipment item,
+    required EquipmentUnit unit,
+  });
+  Future<void> returnUnit(
+    Loan loan, {
+    EquipmentStatus unitStatusAfter = EquipmentStatus.available,
+  });
+}
+
+class LoanService implements StaffLendingService {
   LoanService({FirebaseFirestore? firestore})
     : _db = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _db;
 
   /// Staff: find a student by their 9-digit CSUN ID.
+  @override
   Future<StudentInfo?> findStudent(String csunId) async {
     final id = csunId.trim();
-    try {
-      final idDoc = await _db.collection('studentIds').doc(id).get();
-      if (idDoc.exists) {
-        final uid = idDoc.data()?['uid'] as String?;
-        if (uid != null) {
-          final userDoc = await _db.collection('users').doc(uid).get();
-          final d = userDoc.data();
-          if (userDoc.exists &&
-              d != null &&
-              (d['role'] == null || d['role'] == 'student')) {
-            return StudentInfo(
-              uid: uid,
-              studentId: id,
-              name:
-                  (d['name'] ?? d['displayName'] ?? d['email'] ?? 'Student')
-                      as String,
-            );
-          }
-        }
-      }
-    } on FirebaseException catch (e) {
-      if (e.code != 'permission-denied') rethrow;
-    }
+    if (!RegExp(r'^[0-9]{9}$').hasMatch(id)) return null;
 
     final snap = await _db
         .collection('users')
@@ -58,16 +55,65 @@ class LoanService {
         .get();
     if (snap.docs.isEmpty) return null;
 
-    final doc = snap.docs.first;
-    final d = doc.data();
+    return _studentFromProfile(snap.docs.first);
+  }
+
+  /// Resolve the reference on an app-generated student QR. This does not sign
+  /// the student in or grant access; staff still confirms the checkout.
+  @override
+  Future<StudentInfo?> findStudentByUid(String uid) async {
+    if (uid.isEmpty || uid.contains('/')) return null;
+    return _studentFromProfile(await _db.collection('users').doc(uid).get());
+  }
+
+  StudentInfo? _studentFromProfile(
+    DocumentSnapshot<Map<String, dynamic>> profile,
+  ) {
+    final data = profile.data();
+    final id = data?['studentId'];
+    if (data?['role'] != 'student' ||
+        id is! String ||
+        !RegExp(r'^[0-9]{9}$').hasMatch(id)) {
+      return null;
+    }
     return StudentInfo(
-      uid: doc.id,
+      uid: profile.id,
       studentId: id,
-      name:
-          (d['name'] ?? d['displayName'] ?? d['email'] ?? 'Student') as String,
+      name: (data?['name'] ?? data?['displayName'] ?? 'Student').toString(),
     );
   }
 
+  /// A bounded prefix query against past and current loans, not the full
+  /// student directory. Firestore only permits staff to run this query.
+  @override
+  Future<List<StudentInfo>> suggestPastBorrowers(String prefix) async {
+    if (!RegExp(r'^[0-9]{1,9}$').hasMatch(prefix)) return const [];
+    final matches = await _db
+        .collection('loans')
+        .orderBy('studentId')
+        .startAt([prefix])
+        .endAt(['$prefix\uf8ff'])
+        .limit(40)
+        .get();
+    final students = <String, StudentInfo>{};
+    for (final doc in matches.docs) {
+      final data = doc.data();
+      final uid = data['studentUid'];
+      final id = data['studentId'];
+      if (uid is! String || id is! String || !id.startsWith(prefix)) continue;
+      students.putIfAbsent(
+        id,
+        () => StudentInfo(
+          uid: uid,
+          studentId: id,
+          name: (data['studentName'] ?? 'Student').toString(),
+        ),
+      );
+    }
+    return students.values.take(6).toList();
+  }
+
+  @override
   Stream<List<Loan>> watchActiveLoans() => _db
       .collection('loans')
       .where('returnedAt', isNull: true)
@@ -99,6 +145,17 @@ class LoanService {
             .toList();
       });
 
+  @override
+  Stream<List<Reservation>> watchCheckoutHolds() => _db
+      .collection('reservations')
+      .snapshots()
+      .map(
+        (snapshot) => [
+          for (final doc in snapshot.docs)
+            ?Reservation.fromFirestore(doc.id, doc.data()),
+        ],
+      );
+
   /// Newest first. Sorting locally avoids requiring a composite index.
   Stream<List<Loan>> watchStudentLoans(String studentUid) => _db
       .collection('loans')
@@ -112,6 +169,7 @@ class LoanService {
 
   /// Creates the loan and marks the unit unavailable in one transaction, so
   /// two staff members can't check out the same unit.
+  @override
   Future<void> checkOut({
     required StudentInfo student,
     required Equipment item,
@@ -125,7 +183,8 @@ class LoanService {
 
     return _db.runTransaction((tx) async {
       final snap = await tx.get(unitRef);
-      if (snap.data()?['status'] != 'available') {
+      if (snap.data()?['status'] != 'available' ||
+          snap.data()?['equipmentId'] != item.id) {
         throw StateError('${unit.id} is no longer available.');
       }
 
@@ -142,6 +201,7 @@ class LoanService {
           throw StateError('${unit.id} is reserved for another student.');
         }
         tx.delete(reservationRef);
+        tx.delete(_db.collection('reservationSlots').doc(unit.id));
       }
 
       tx.update(unitRef, {'status': 'unavailable'});
@@ -173,6 +233,7 @@ class LoanService {
 
   /// Closes the loan and sets the unit's new status. Defaults to available;
   /// pass [EquipmentStatus.maintenance] when it comes back damaged.
+  @override
   Future<void> returnUnit(
     Loan loan, {
     EquipmentStatus unitStatusAfter = EquipmentStatus.available,
@@ -181,6 +242,12 @@ class LoanService {
     final loanRef = _db.collection('loans').doc(loan.id);
 
     return _db.runTransaction((tx) async {
+      final current = (await tx.get(loanRef)).data();
+      if (current == null ||
+          current['returnedAt'] != null ||
+          current['unitId'] != loan.unitId) {
+        throw StateError('${loan.unitId} no longer has this active checkout.');
+      }
       tx.update(loanRef, {'returnedAt': FieldValue.serverTimestamp()});
       tx.update(unitRef, {'status': unitStatusAfter.name});
 

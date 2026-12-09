@@ -4,31 +4,32 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/lending_codes.dart';
 import '../../models/equipment.dart';
 import '../../services/equipment_detail_service.dart';
 import '../../services/equipment_service.dart';
 import '../../services/firestore_equipment_detail_service.dart';
+import '../../services/firestore_reservation_service.dart';
+import '../../services/reservation_service.dart';
 import '../../widgets/equipment_image.dart';
+import '../../widgets/lending_qr.dart';
 import 'equipment_form_dialog.dart';
 
 (Color, Color) _statusColors(EquipmentStatus status) => switch (status) {
-      EquipmentStatus.available => (
-          const Color(0xFF247A4A),
-          const Color(0xFFDDF3E5),
-        ),
-      EquipmentStatus.unavailable => (
-          AppColors.csunRed,
-          const Color(0xFFFFE0E4),
-        ),
-      EquipmentStatus.maintenance => (
-          const Color(0xFFB36B00),
-          const Color(0xFFFFEBCB),
-        ),
-      EquipmentStatus.reserved => (
-          const Color(0xFF8A5BB5),
-          const Color(0xFFEFE3FA),
-        ),
-    };
+  EquipmentStatus.available => (
+    const Color(0xFF247A4A),
+    const Color(0xFFDDF3E5),
+  ),
+  EquipmentStatus.unavailable => (AppColors.csunRed, const Color(0xFFFFE0E4)),
+  EquipmentStatus.maintenance => (
+    const Color(0xFFB36B00),
+    const Color(0xFFFFEBCB),
+  ),
+  EquipmentStatus.reserved => (
+    const Color(0xFF8A5BB5),
+    const Color(0xFFEFE3FA),
+  ),
+};
 
 String _fmtDate(DateTime d) => '${d.month}/${d.day}/${d.year}';
 
@@ -61,9 +62,33 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
   Map<String, LoanInfo> _loans = {};
   bool _loansLoaded = false;
   bool _loansFailed = false;
+  bool _offeringPickup = false;
   String? _loanSignature;
 
   String get _id => widget.equipment.id;
+
+  Future<void> _offerNextPickup() async {
+    if (_offeringPickup) return;
+    setState(() => _offeringPickup = true);
+    try {
+      final hold = await FirestoreReservationService.shared.offerNextPickup(
+        _id,
+      );
+      if (!mounted) return;
+      await _loadGuideAndWaitlist();
+      if (mounted) {
+        _message('Pickup opened for ${hold.id}. The student has 24 hours.');
+      }
+    } on ReservationServiceException catch (error) {
+      if (mounted) _message(error.message);
+    } catch (_) {
+      if (mounted) {
+        _message('Could not offer a pickup. Check availability and try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _offeringPickup = false);
+    }
+  }
 
   @override
   void initState() {
@@ -109,12 +134,15 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
       if (guide != null) _guide = guide;
       if (waitlist != null) _waitlist = waitlist;
     });
-    if (error != null) _message('Could not load waitlist or care guide: $error');
+    if (error != null) {
+      _message('Could not load waitlist or care guide: $error');
+    }
   }
 
   Future<void> _loadLoans(Equipment item) async {
-    final signature =
-        item.units.map((u) => '${u.id}:${u.status.name}').join(',');
+    final signature = item.units
+        .map((u) => '${u.id}:${u.status.name}')
+        .join(',');
     if (signature == _loanSignature) return;
     _loanSignature = signature;
 
@@ -138,15 +166,6 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
 
   void _message(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-
-  Future<void> _setStatus(EquipmentUnit unit, EquipmentStatus status) async {
-    try {
-      await widget.equipmentService.setUnitStatus(unit.id, status);
-    } catch (e) {
-      if (!mounted) return;
-      _message('Could not update ${unit.id}: $e');
-    }
-  }
 
   Future<void> _delete() async {
     final confirmed = await showDialog<bool>(
@@ -190,11 +209,7 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
     );
     if (student == null) return;
     try {
-      await _detail.addToWaitlist(
-        _id,
-        student,
-        equipmentName: _item.name,
-      );
+      await _detail.addToWaitlist(_id, student, equipmentName: _item.name);
     } catch (e) {
       if (!mounted) return;
       _message('Could not add to waitlist: $e');
@@ -279,7 +294,6 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
                     loan: _loans[item.units[i].id],
                     loansLoaded: _loansLoaded,
                     loansFailed: _loansFailed,
-                    onStatus: (s) => _setStatus(item.units[i], s),
                   ),
                   if (i != item.units.length - 1)
                     const Divider(height: 1, color: AppColors.border),
@@ -306,6 +320,16 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
             )
           : Column(
               children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _offeringPickup ? null : _offerNextPickup,
+                    icon: const Icon(Icons.event_available_outlined),
+                    label: Text(
+                      _offeringPickup ? 'Offering…' : 'Offer next pickup',
+                    ),
+                  ),
+                ),
                 for (var i = 0; i < _waitlist.length; i++)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 6),
@@ -667,14 +691,12 @@ class _UnitRow extends StatelessWidget {
     required this.loan,
     required this.loansLoaded,
     required this.loansFailed,
-    required this.onStatus,
   });
 
   final EquipmentUnit unit;
   final LoanInfo? loan;
   final bool loansLoaded;
   final bool loansFailed;
-  final ValueChanged<EquipmentStatus> onStatus;
 
   Widget? _info() {
     switch (unit.status) {
@@ -747,7 +769,9 @@ class _UnitRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 4,
                   children: [
                     Text(
                       unit.id,
@@ -757,7 +781,6 @@ class _UnitRow extends StatelessWidget {
                         fontSize: 13,
                       ),
                     ),
-                    const SizedBox(width: 10),
                     _Pill(
                       label: unit.status.label,
                       foreground: fg,
@@ -765,22 +788,15 @@ class _UnitRow extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (info != null) ...[
-                  const SizedBox(height: 6),
-                  info,
-                ],
+                if (info != null) ...[const SizedBox(height: 6), info],
               ],
             ),
           ),
-          PopupMenuButton<EquipmentStatus>(
-            tooltip: 'Change status',
-            icon: const Icon(Icons.more_vert, size: 18),
-            initialValue: unit.status,
-            onSelected: onStatus,
-            itemBuilder: (_) => [
-              for (final s in EquipmentStatus.values)
-                PopupMenuItem(value: s, child: Text(s.label)),
-            ],
+          IconButton(
+            tooltip: 'Show QR for ${unit.id}',
+            icon: const Icon(Icons.qr_code_2),
+            onPressed: () =>
+                showLendingQr(context, kind: LendingCodeKind.unit, id: unit.id),
           ),
         ],
       ),
@@ -823,9 +839,8 @@ class _AddToWaitlistDialogState extends State<_AddToWaitlistDialog> {
             TextField(
               controller: _search,
               autofocus: true,
-              onChanged: (v) => setState(
-                () => _results = widget.service.searchStudents(v),
-              ),
+              onChanged: (v) =>
+                  setState(() => _results = widget.service.searchStudents(v)),
               decoration: const InputDecoration(
                 hintText: 'Search students by name or email',
                 prefixIcon: Icon(Icons.search),
