@@ -11,7 +11,7 @@ import '../../services/equipment_service.dart';
 import '../../services/firestore_equipment_detail_service.dart';
 import '../../services/firestore_reservation_service.dart';
 import '../../services/reservation_service.dart';
-import '../../widgets/equipment_image.dart';
+import '../../widgets/equipment_product_details.dart';
 import '../../widgets/lending_qr.dart';
 import 'equipment_form_dialog.dart';
 
@@ -431,7 +431,17 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _Header(item: item),
+                Card(
+                  margin: EdgeInsets.zero,
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      EquipmentProductHeader(equipment: item),
+                      EquipmentDetailTabs(equipment: item),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 28),
                 _TwoColumn(
                   left: unitsSection,
@@ -451,88 +461,6 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
 }
 
 // ───────────────────────── Layout pieces ─────────────────────────
-
-/// Image on its own at the left; name, category, availability and details on
-/// the right.
-class _Header extends StatelessWidget {
-  const _Header({required this.item});
-
-  final Equipment item;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = constraints.maxWidth >= 600 ? 200.0 : 120.0;
-
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: SizedBox(
-                width: size,
-                height: size,
-                child: EquipmentImage(equipment: item),
-              ),
-            ),
-            const SizedBox(width: 24),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.name,
-                    style: Theme.of(context).textTheme.headlineMedium,
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      _Pill(
-                        label: item.category,
-                        foreground: AppPalette.of(context).muted,
-                        background: AppPalette.of(context)
-                            .neutral(Color(0xFFE9EDF2)),
-                      ),
-                      _Pill(
-                        label:
-                            '${item.availableUnits} of ${item.totalUnits} available',
-                        foreground: const Color(0xFF247A4A),
-                        background: const Color(0xFFDDF3E5),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  Text(
-                    'Details',
-                    style: TextStyle(
-                      color: AppPalette.of(context).muted,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    item.description.isEmpty
-                        ? 'No details added yet. Use Edit to add them.'
-                        : item.description,
-                    style: TextStyle(
-                      color: item.description.isEmpty
-                          ? AppPalette.of(context).muted
-                          : AppPalette.of(context).ink,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
 
 /// Two cards side by side on wide screens, stacked on narrow ones.
 class _TwoColumn extends StatelessWidget {

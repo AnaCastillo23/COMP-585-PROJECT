@@ -4,6 +4,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/lending_codes.dart';
 import '../../models/equipment.dart';
 import '../../services/equipment_service.dart';
+import '../../widgets/equipment_details_dialog.dart';
 import '../../widgets/equipment_image.dart';
 import '../../widgets/lending_qr.dart';
 import 'equipment_detail_screen.dart';
@@ -111,109 +112,33 @@ class _ManageEquipmentScreenState extends State<ManageEquipmentScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  Future<void> _showItemDetails(Equipment item) {
-    final navigator = Navigator.of(context);
-    return showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: AppPalette.of(context).panel,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-        content: SizedBox(
-          width: 620,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _ItemDetailsCarousel(item: item),
-                const SizedBox(height: 18),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        item.name,
-                        style: TextStyle(
-                          color: AppPalette.of(context).ink,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Edit equipment',
-                      onPressed: () async {
-                        Navigator.of(dialogContext).pop();
-                        await Future<void>.delayed(Duration.zero);
-                        if (!mounted) return;
-                        await showEquipmentFormDialog(
-                          context,
-                          _service,
-                          existing: item,
-                        );
-                      },
-                      icon: const Icon(Icons.edit_outlined),
-                    ),
-                  ],
-                ),
-                if (item.description.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    item.description,
-                    style: TextStyle(color: AppPalette.of(context).muted),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                Text(
-                  '${item.category} • ${item.totalUnits} '
-                  'unit${item.totalUnits == 1 ? '' : 's'}',
-                  style: TextStyle(
-                    color: AppPalette.of(context).muted,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const Text(
-                  'Units',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 6),
-                if (item.units.isEmpty)
-                  Text(
-                    'This item has no units.',
-                    style: TextStyle(color: AppPalette.of(context).muted),
-                  )
-                else
-                  SizedBox(
-                    width: double.infinity,
-                    child: _UnitsTable(units: item.units),
-                  ),
-              ],
+  Future<void> _showItemDetails(Equipment item) async {
+    final action = await EquipmentDetailsDialog.show(
+      context,
+      item,
+      staffUnits: item.units.isEmpty
+          ? const Text('This item has no units.')
+          : _UnitsTable(units: item.units),
+    );
+
+    if (!mounted) {
+      return;
+    }
+    switch (action) {
+      case EquipmentDetailsAction.edit:
+        await showEquipmentFormDialog(context, _service, existing: item);
+      case EquipmentDetailsAction.manage:
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => EquipmentDetailScreen(
+              equipment: item,
+              equipmentService: _service,
             ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.of(dialogContext).pop();
-              navigator.push(
-                MaterialPageRoute<void>(
-                  builder: (_) => EquipmentDetailScreen(
-                    equipment: item,
-                    equipmentService: _service,
-                  ),
-                ),
-              );
-            },
-            child: const Text('Waitlist & care guide'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
+        );
+      case EquipmentDetailsAction.request || null:
+        break;
+    }
   }
 
   Future<void> _delete(Equipment item) async {
@@ -1025,111 +950,6 @@ class _UnitsTable extends StatelessWidget {
           ),
           if (index < units.length - 1)
             const Divider(height: 1, color: Color(0xFFD8DDE4)),
-        ],
-      ],
-    );
-  }
-}
-
-class _ItemDetailsCarousel extends StatefulWidget {
-  const _ItemDetailsCarousel({required this.item});
-
-  final Equipment item;
-
-  @override
-  State<_ItemDetailsCarousel> createState() => _ItemDetailsCarouselState();
-}
-
-class _ItemDetailsCarouselState extends State<_ItemDetailsCarousel> {
-  final _controller = PageController();
-  int _currentPage = 0;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final images = widget.item.imageBytesList.isNotEmpty
-        ? widget.item.imageBytesList
-        : (widget.item.imageBytes == null
-              ? const []
-              : [widget.item.imageBytes!]);
-    final pages = images.isEmpty
-        ? <Widget>[
-            ColoredBox(
-              color: AppPalette.of(context).neutral(Color(0xFFF1F3F6)),
-              child: Center(
-                child: Icon(
-                  widget.item.icon,
-                  size: 56,
-                  color: AppPalette.of(context).muted,
-                ),
-              ),
-            ),
-          ]
-        : <Widget>[
-            for (final bytes in images)
-              SizedBox.expand(
-                child: Image.memory(
-                  bytes,
-                  fit: BoxFit.contain,
-                  alignment: Alignment.center,
-                  gaplessPlayback: true,
-                  errorBuilder: (_, _, _) => ColoredBox(
-                    color: AppPalette.of(context).neutral(Color(0xFFF1F3F6)),
-                    child: Center(
-                      child: Icon(
-                        widget.item.icon,
-                        size: 56,
-                        color: AppPalette.of(context).muted,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ];
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(18),
-          child: SizedBox(
-            height: 260,
-            width: double.infinity,
-            child: ColoredBox(
-              color: AppPalette.of(context).neutral(Color(0xFFF1F3F6)),
-              child: PageView(
-                key: const Key('item-details-image-carousel'),
-                controller: _controller,
-                onPageChanged: (index) => setState(() => _currentPage = index),
-                children: pages,
-              ),
-            ),
-          ),
-        ),
-        if (pages.length > 1) ...[
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              for (var index = 0; index < pages.length; index++)
-                Container(
-                  width: _currentPage == index ? 18 : 7,
-                  height: 7,
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  decoration: BoxDecoration(
-                    color: _currentPage == index
-                        ? AppColors.csunRed
-                        : const Color(0xFFC9CED6),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-            ],
-          ),
         ],
       ],
     );

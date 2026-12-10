@@ -26,7 +26,7 @@ void main() {
     },
   );
 
-  testWidgets('item details open with carousel, name edit, and units', (
+  testWidgets('staff details keep edit, specs, units and waitlist access', (
     tester,
   ) async {
     final service = _InventoryFeed();
@@ -46,8 +46,14 @@ void main() {
       findsOneWidget,
     );
     expect(find.byTooltip('Edit equipment'), findsOneWidget);
-    expect(find.text('Units'), findsOneWidget);
+    await tester.tap(find.text('Specs'));
+    await tester.pumpAndSettle();
+    expect(find.text('1080p'), findsOneWidget);
+    expect(find.text('Waitlist & care guide'), findsOneWidget);
+    await tester.tap(find.text('Units'));
+    await tester.pumpAndSettle();
     expect(find.text('EQ-0100'), findsOneWidget);
+    expect(find.byTooltip('Show QR for EQ-0100'), findsOneWidget);
   });
 
   testWidgets('category filter shows only categories with equipment', (
@@ -97,7 +103,7 @@ const _camera = Equipment(
   id: 'demo-camera',
   name: 'Test camera',
   category: 'Cameras',
-  description: 'Test camera description',
+  description: 'Video: 1080p',
   availableUnits: 1,
   totalUnits: 1,
   units: [EquipmentUnit(id: 'EQ-0100', equipmentId: 'demo-camera')],

@@ -331,7 +331,11 @@ class _EquipmentFormDialogState extends State<_EquipmentFormDialog> {
                 TextFormField(
                   controller: _description,
                   maxLines: 3,
-                  decoration: const InputDecoration(labelText: 'Description'),
+                  decoration: const InputDecoration(
+                    labelText: 'Description',
+                    helperText: 'Use one “Label: value” line per specification if needed.',
+                    helperMaxLines: 2,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
