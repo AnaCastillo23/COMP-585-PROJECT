@@ -44,7 +44,6 @@ void main() {
         home: Scaffold(
           body: StudentDashboardScreen(
             onBrowseAll: () {},
-            checkFirstLoginTutorial: false,
             userName: 'Jordan Lee',
           ),
         ),

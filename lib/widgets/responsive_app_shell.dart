@@ -1,34 +1,44 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
 
 import '../core/theme/app_theme.dart';
+import '../core/utils/user_display.dart';
+import '../models/account_profile.dart';
 import '../models/loan.dart';
 import '../models/user_role.dart';
 import '../screens/profile_screen.dart';
+import '../screens/settings_screen.dart';
+import '../screens/staff/checkout_screen.dart';
+import '../screens/staff/manage_equipment_screen.dart';
 import '../screens/staff/staff_dashboard.dart';
 import '../screens/student/equipment_catalog.dart';
 import '../screens/student/my_rentals.dart';
 import '../screens/student/student_dashboard.dart';
-
-import 'package:cloud_firestore/cloud_firestore.dart';
-
-import '../core/utils/user_display.dart';
-import '../screens/staff/manage_equipment_screen.dart';
-import '../screens/staff/checkout_screen.dart';
+import '../screens/student/tutorial_screen.dart';
+import '../services/account_profile_service.dart';
 import '../services/equipment_service.dart';
 import '../services/firestore_reservation_service.dart';
+import '../services/lending_notifications.dart';
 import '../services/loan_service.dart';
+import 'lending_notification_center.dart';
+import 'profile_avatar.dart';
+
+enum _AccountAction { profile, settings, signOut }
 
 class ResponsiveAppShell extends StatefulWidget {
   const ResponsiveAppShell({
     super.key,
     required this.initialRole,
+    required this.profile,
+    required this.profiles,
     required this.onSignOut,
   });
 
   final UserRole initialRole;
+  final AccountProfile profile;
+  final AccountProfileService profiles;
   final VoidCallback onSignOut;
 
   @override
@@ -36,31 +46,120 @@ class ResponsiveAppShell extends StatefulWidget {
 }
 
 class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
-  late UserRole _role;
-  late String _studentUid;
-  late Stream<List<Loan>> _studentLoanStream;
-  Stream<DocumentSnapshot<Map<String, dynamic>>>? _userStream;
+  final _feed = ValueNotifier<AsyncSnapshot<List<LendingUpdate>>>(
+    const AsyncSnapshot.waiting(),
+  );
+  late final Stream<List<Loan>> _studentLoanStream;
+  late final StreamSubscription<List<LendingUpdate>> _feedSubscription;
+  late final FirestoreEquipmentService _studentEquipment;
   int _selectedIndex = 0;
-  bool _showProfile = false;
+  _AccountAction? _accountPage;
   bool _showNotifications = false;
-  Future<List<_NotificationRecord>>? _notificationRead;
+  bool _mobileNotificationsOpen = false;
+  bool _historyOpen = false;
+  bool _tutorialScheduled = false;
+  bool _markingRead = false;
+  DateTime? _localSeenThrough;
+
+  UserRole get _role => widget.initialRole;
+  String get _uid => widget.profile.uid;
+  DateTime? get _seenThrough {
+    final saved = widget.profile.notificationsSeenThrough;
+    final local = _localSeenThrough;
+    return saved == null || (local != null && local.isAfter(saved))
+        ? local
+        : saved;
+  }
 
   @override
   void initState() {
     super.initState();
-    _role = widget.initialRole;
+    final loans = LoanService();
+    final holds = FirestoreReservationService.shared;
+    _studentEquipment = FirestoreEquipmentService(
+      includeReservationHolds: true,
+    );
+    _studentLoanStream = _role == UserRole.student
+        ? loans.watchStudentLoans(_uid)
+        : const Stream<List<Loan>>.empty();
+    _feedSubscription =
+        watchLendingUpdates(
+          role: _role,
+          loans: _role == UserRole.staff
+              ? loans.watchActiveLoans()
+              : loans.watchStudentLoans(_uid),
+          holds: _role == UserRole.staff
+              ? holds.watchAllReservations()
+              : holds.watchReservationsForStudent(_uid),
+        ).listen(
+          (updates) {
+            if (!mounted) return;
+            _feed.value = AsyncSnapshot.withData(
+              ConnectionState.active,
+              updates,
+            );
+            if (_notificationCenterOpen) unawaited(_markRead());
+          },
+          onError: (Object error, StackTrace stack) {
+            if (!mounted || _feed.value.hasData) return;
+            _feed.value = AsyncSnapshot.withError(
+              ConnectionState.active,
+              error,
+              stack,
+            );
+          },
+        );
+    _scheduleTutorial();
+  }
 
-    final user = FirebaseAuth.instance.currentUser;
-    _studentUid = user?.uid ?? '';
-    _studentLoanStream = user == null
-        ? const Stream<List<Loan>>.empty()
-        : LoanService().watchStudentLoans(user.uid);
-    if (user != null) {
-      _userStream = FirebaseFirestore.instance
-          .collection('users')
-          .doc(user.uid)
-          .snapshots();
+  @override
+  void didUpdateWidget(covariant ResponsiveAppShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _scheduleTutorial();
+    if (!oldWidget.profile.loaded &&
+        widget.profile.loaded &&
+        _notificationCenterOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _notificationCenterOpen) unawaited(_markRead());
+      });
     }
+  }
+
+  bool get _notificationCenterOpen =>
+      _showNotifications || _mobileNotificationsOpen || _historyOpen;
+
+  void _scheduleTutorial() {
+    if (_tutorialScheduled ||
+        !widget.profile.loaded ||
+        widget.profile.tutorialVersion >= currentTutorialVersion) {
+      return;
+    }
+    _tutorialScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_replayTutorial());
+    });
+  }
+
+  Future<void> _replayTutorial() async {
+    _tutorialScheduled = true;
+    await showTutorial(context, role: _role);
+    if (!mounted ||
+        !widget.profile.loaded ||
+        widget.profile.tutorialVersion >= currentTutorialVersion) {
+      return;
+    }
+    try {
+      await widget.profiles.markTutorialSeen(currentTutorialVersion);
+    } catch (_) {
+      // The walkthrough is still useful when the account cannot sync.
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_feedSubscription.cancel());
+    _feed.dispose();
+    super.dispose();
   }
 
   List<_Destination> get _destinations => _role == UserRole.student
@@ -87,222 +186,182 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
           ),
         ];
 
-  Widget _selectedScreen(String name) {
-    if (_showProfile) {
-      return ProfileScreen(role: _role);
+  void _selectDestination(int index) => setState(() {
+    _selectedIndex = index;
+    _accountPage = null;
+    _showNotifications = false;
+  });
+
+  Widget _selectedScreen() {
+    final profile = widget.profile;
+    if (_accountPage == _AccountAction.profile) {
+      return ProfileScreen(
+        role: _role,
+        profile: profile,
+        onSave: widget.profiles.savePresentation,
+        onReplayTutorial: _replayTutorial,
+      );
+    }
+    if (_accountPage == _AccountAction.settings) {
+      return SettingsScreen(
+        role: _role,
+        profile: profile,
+        onAppearanceChanged: widget.profiles.saveAppearance,
+        onReplayTutorial: _replayTutorial,
+      );
     }
 
     if (_role == UserRole.student) {
       return switch (_selectedIndex) {
-        0 => StudentDashboardScreen(
-          onBrowseAll: () => setState(() => _selectedIndex = 1),
-          reservationService: FirestoreReservationService.shared,
-          equipmentService: FirestoreEquipmentService(
-            includeReservationHolds: true,
-          ),
-          studentUid: _studentUid,
-          loanStream: _studentLoanStream,
-          userName: name,
-        ),
         1 => EquipmentCatalogScreen(
-          studentUid: _studentUid,
-          equipmentService: FirestoreEquipmentService(
-            includeReservationHolds: true,
-          ),
+          studentUid: _uid,
+          equipmentService: _studentEquipment,
           reservationService: FirestoreReservationService.shared,
         ),
         2 => MyRentalsScreen(
-          studentUid: _studentUid,
+          studentUid: _uid,
           loanStream: _studentLoanStream,
           reservationService: FirestoreReservationService.shared,
         ),
-        _ => const StudentDashboardScreen(onBrowseAll: _noop),
+        _ => StudentDashboardScreen(
+          onBrowseAll: () => _selectDestination(1),
+          reservationService: FirestoreReservationService.shared,
+          equipmentService: _studentEquipment,
+          studentUid: _uid,
+          loanStream: _studentLoanStream,
+          userName: profile.name,
+        ),
       };
     }
 
     return switch (_selectedIndex) {
-      0 => StaffDashboardScreen(userName: name),
       1 => const ManageEquipmentScreen(),
       2 => const CheckoutsScreen(),
-      _ => const StaffDashboardScreen(),
+      _ => StaffDashboardScreen(userName: profile.name),
     };
   }
 
-  static void _noop() {}
-
   Future<void> _signOut() async {
-    await FirebaseAuth.instance.signOut();
-    widget.onSignOut();
+    try {
+      await FirebaseAuth.instance.signOut();
+      if (mounted) widget.onSignOut();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not sign out. Please try again.'),
+          ),
+        );
+      }
+    }
   }
 
-  void _handleAccountAction(String action) {
-    if (action == 'profile') {
-      setState(() => _showProfile = true);
-    } else if (action == 'sign-out') {
-      _signOut();
+  void _handleAccountAction(_AccountAction action) {
+    if (action == _AccountAction.signOut) {
+      unawaited(_signOut());
+    } else {
+      setState(() {
+        _accountPage = action;
+        _showNotifications = false;
+      });
     }
+  }
+
+  Future<void> _markRead() async {
+    final items = _feed.value.data;
+    if (_markingRead ||
+        !widget.profile.loaded ||
+        items == null ||
+        items.isEmpty) {
+      return;
+    }
+    final latest = items.first.at;
+    if (_seenThrough case final seen? when !latest.isAfter(seen)) return;
+
+    final previous = _localSeenThrough;
+    _markingRead = true;
+    setState(() => _localSeenThrough = latest);
+    try {
+      await widget.profiles.markNotificationsSeen(latest);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _localSeenThrough = previous);
+      }
+      return;
+    } finally {
+      _markingRead = false;
+    }
+    if (mounted && _notificationCenterOpen) unawaited(_markRead());
   }
 
   void _toggleNotifications() {
-    setState(() {
-      _showNotifications = !_showNotifications;
-      if (_showNotifications) _notificationRead = _loadNotifications();
-    });
+    setState(() => _showNotifications = !_showNotifications);
+    if (_showNotifications) unawaited(_markRead());
   }
 
-  void _showMobileNotifications() {
-    final read = _notificationRead = _loadNotifications();
-    showModalBottomSheet<void>(
+  Future<void> _showMobileNotifications() async {
+    _mobileNotificationsOpen = true;
+    unawaited(_markRead());
+    final viewHistory = await showModalBottomSheet<bool>(
       context: context,
-      backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (context) => _NotificationsPanel(
-        records: read,
-        isBottomSheet: true,
-        onSeeMore: () {
-          Navigator.of(context).pop();
-          Future<void>.delayed(const Duration(milliseconds: 220), () {
-            if (mounted) {
-              _showNotificationHistory(panelAlreadyClosed: true);
-            }
-          });
-        },
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: LendingNotificationsPanel(
+          feed: _feed,
+          isBottomSheet: true,
+          onSeeMore: () => Navigator.of(sheetContext).pop(true),
+        ),
       ),
     );
+    _mobileNotificationsOpen = false;
+    if (mounted && viewHistory == true) await _showNotificationHistory();
   }
 
-  void _showNotificationHistory({bool panelAlreadyClosed = false}) {
-    final read = _notificationRead ?? _loadNotifications();
-    if (!panelAlreadyClosed) {
-      setState(() => _showNotifications = false);
-    }
-
-    Future<void>.delayed(
-      Duration(milliseconds: panelAlreadyClosed ? 0 : 260),
-      () {
-        if (!mounted) {
-          return;
-        }
-
-        showGeneralDialog<void>(
-          context: context,
-          barrierDismissible: true,
-          barrierLabel: 'Dismiss notifications',
-          barrierColor: Colors.black.withValues(alpha: 0.18),
-          transitionDuration: const Duration(milliseconds: 320),
-          pageBuilder: (context, animation, secondaryAnimation) {
-            return _NotificationHistoryDialog(records: read);
-          },
-          transitionBuilder: (context, animation, secondaryAnimation, child) {
-            final curvedAnimation = CurvedAnimation(
-              parent: animation,
-              curve: Curves.easeOutCubic,
-              reverseCurve: Curves.easeInCubic,
-            );
-
-            return FadeTransition(
-              opacity: curvedAnimation,
-              child: ScaleTransition(
-                scale: Tween<double>(
-                  begin: 0.96,
-                  end: 1,
-                ).animate(curvedAnimation),
-                child: child,
-              ),
-            );
-          },
-        );
-      },
+  Future<void> _showNotificationHistory() async {
+    if (_showNotifications) setState(() => _showNotifications = false);
+    _historyOpen = true;
+    unawaited(_markRead());
+    await showDialog<void>(
+      context: context,
+      builder: (_) => LendingNotificationHistory(feed: _feed),
     );
+    _historyOpen = false;
   }
 
-  Future<List<_NotificationRecord>> _loadNotifications() async {
-    final staff = _role == UserRole.staff;
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return [];
-    final loans = LoanService();
-    final reservations = FirestoreReservationService.shared;
-    final (items, holds) = await (
-      staff
-          ? loans.watchActiveLoans().first
-          : loans.watchStudentLoans(uid).first,
-      staff
-          ? reservations.getAllReservations()
-          : reservations.getReservationsForStudent(uid),
-    ).wait;
-    final now = DateTime.now();
-    int age(DateTime at) => now.difference(at).inHours.clamp(0, 87600);
-    String date(DateTime at) => '${at.month}/${at.day}/${at.year}';
-    final records = [
-      for (final hold in holds)
-        if (!hold.isExpiredAt(now))
-          _NotificationRecord(
-            icon: Icons.event_available_outlined,
-            title: staff ? 'Pickup pending' : 'Pickup ready',
-            message:
-                '${hold.equipmentName} · ${hold.id}. Pick up by '
-                '${date(hold.pickupDeadline)}.',
-            ageInHours: age(hold.reservedAt),
-          ),
-      for (final loan in items)
-        if (loan.isActive &&
-            (loan.isOverdue ||
-                (!staff &&
-                    loan.dueAt.difference(now) <= const Duration(days: 3))))
-          _NotificationRecord(
-            icon: Icons.assignment_return_outlined,
-            title: loan.isOverdue ? 'Return overdue' : 'Return due soon',
-            message:
-                '${loan.equipmentName} · ${loan.unitId}. Due ${date(loan.dueAt)}.',
-            ageInHours: loan.isOverdue ? age(loan.dueAt) : 0,
-          )
-        else if (loan.returnedAt case final returned? when !staff)
-          _NotificationRecord(
-            icon: Icons.assignment_turned_in_outlined,
-            title: 'Rental returned',
-            message: '${loan.equipmentName} · ${loan.unitId} was returned.',
-            ageInHours: age(returned),
-          ),
-    ]..sort((a, b) => a.ageInHours.compareTo(b.ageInHours));
-    return records;
-  }
+  Widget _bell(VoidCallback onTap) => ValueListenableBuilder(
+    valueListenable: _feed,
+    builder: (context, snapshot, _) => LendingNotificationBell(
+      unread: unreadLendingUpdates(snapshot.data ?? const [], _seenThrough),
+      onPressed: onTap,
+    ),
+  );
+
+  Widget _accountMenu({required bool compact}) => _AccountMenu(
+    profile: widget.profile,
+    role: _role,
+    compact: compact,
+    onAction: _handleAccountAction,
+  );
 
   @override
-  Widget build(BuildContext context) {
-    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      stream: _userStream,
-      builder: (context, snapshot) {
-        final profileName = snapshot.data?.data()?['name'];
-        final authName = FirebaseAuth.instance.currentUser?.displayName;
-        final name = profileName is String && profileName.trim().isNotEmpty
-            ? profileName.trim()
-            : authName != null && authName.trim().isNotEmpty
-            ? authName.trim()
-            : 'User';
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final desktop = constraints.maxWidth >= 900;
-            return desktop ? _buildDesktop(name) : _buildMobile(name);
-          },
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => constraints.maxWidth >= 900
+        ? _buildDesktop(context)
+        : _buildMobile(context),
+  );
 
-  // This is the widget for the desktop layout, which includes a sidebar and a top bar.
-  Widget _buildDesktop(String name) {
+  Widget _buildDesktop(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
       body: Row(
         children: [
           _DesktopSidebar(
             destinations: _destinations,
-            // If the profile screen is being shown, we don't want any of the sidebar items to be selected.
-            selectedIndex: _showProfile ? null : _selectedIndex,
-            onSelected: (index) => setState(() {
-              _selectedIndex = index;
-              _showProfile = false;
-            }),
-            onSignOut: _signOut,
+            selectedIndex: _accountPage != null ? null : _selectedIndex,
+            onSelected: _selectDestination,
           ),
           Expanded(
             child: Stack(
@@ -310,55 +369,46 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
               children: [
                 Column(
                   children: [
-                    _TopBar(
-                      role: _role,
-                      name: name,
-                      onAccountAction: _handleAccountAction,
-                      onNotificationsTap: _toggleNotifications,
+                    Container(
+                      height: 76,
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      decoration: BoxDecoration(
+                        color: colors.surface,
+                        border: Border(
+                          bottom: BorderSide(color: colors.outlineVariant),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Spacer(),
+                          _bell(_toggleNotifications),
+                          const SizedBox(width: 8),
+                          _accountMenu(compact: false),
+                        ],
+                      ),
                     ),
-                    Expanded(child: _selectedScreen(name)),
+                    Expanded(child: _selectedScreen()),
                   ],
                 ),
-                Positioned.fill(
-                  child: IgnorePointer(
-                    ignoring: !_showNotifications,
-                    child: AnimatedOpacity(
-                      opacity: _showNotifications ? 1 : 0,
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOut,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: _toggleNotifications,
-                        child: ColoredBox(
-                          color: Colors.black.withValues(alpha: 0.06),
-                          child: const SizedBox.expand(),
-                        ),
+                if (_showNotifications) ...[
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _toggleNotifications,
+                      child: ColoredBox(
+                        color: Colors.black.withValues(alpha: 0.10),
                       ),
                     ),
                   ),
-                ),
-                Positioned(
-                  top: 68,
-                  right: 24,
-                  child: AnimatedSlide(
-                    offset: _showNotifications
-                        ? Offset.zero
-                        : const Offset(0, -0.04),
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOut,
-                    child: AnimatedOpacity(
-                      opacity: _showNotifications ? 1 : 0,
-                      duration: const Duration(milliseconds: 140),
-                      child: IgnorePointer(
-                        ignoring: !_showNotifications,
-                        child: _NotificationsPanel(
-                          records: _notificationRead,
-                          onSeeMore: _showNotificationHistory,
-                        ),
-                      ),
+                  Positioned(
+                    top: 68,
+                    right: 24,
+                    child: LendingNotificationsPanel(
+                      feed: _feed,
+                      onSeeMore: _showNotificationHistory,
                     ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -367,88 +417,32 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
     );
   }
 
-  Widget _buildMobile(String name) {
+  Widget _buildMobile(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
         titleSpacing: 16,
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-              color: AppColors.csunRed,
-              child: const Text(
-                'CSUN',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 16,
-                ),
-              ),
+        title: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          color: AppColors.csunRed,
+          child: const Text(
+            'CSUN',
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w800,
+              fontSize: 16,
             ),
-            const Spacer(),
-          ],
+          ),
         ),
         actions: [
-          IconButton(
-            onPressed: _showMobileNotifications,
-            tooltip: 'Notifications',
-            icon: const Icon(Icons.notifications_none),
-          ),
-          PopupMenuButton<String>(
-            offset: const Offset(0, 56),
-            onSelected: _handleAccountAction,
-            color: Colors.white,
-            itemBuilder: (context) => [
-              // Add a menu item for the user's profile
-              const PopupMenuItem(
-                value: 'profile',
-                child: Row(
-                  children: [
-                    Icon(Icons.person_outline, size: 20), // added a profile icon to the profile option in the drop down menu
-                    SizedBox(width: 12),
-                    Text('Profile'),
-                  ],
-                ),
-              ),
-              // Add a menu item for signing out
-              const PopupMenuItem(
-                value: 'sign-out',
-                child: Row(
-                  children: [
-                    Icon(Icons.logout, size: 20), // added a logout icon to the sign out option in the drop down menu
-                    SizedBox(width: 12),
-                    Text('Log out'),
-                  ],
-                ),
-              ),
-            ],
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16),
-              child: CircleAvatar(
-                radius: 17,
-                backgroundColor: AppColors.charcoal,
-                foregroundColor: Colors.white,
-                child: Text(
-                  initialsFor(name),
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ),
-          ),
+          _bell(_showMobileNotifications),
+          _accountMenu(compact: true),
+          const SizedBox(width: 8),
         ],
       ),
-      body: Stack(clipBehavior: Clip.none, children: [_selectedScreen(name)]),
+      body: _selectedScreen(),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedIndex,
-        onDestinationSelected: (index) => setState(() {
-          _selectedIndex = index;
-          _showProfile = false;
-        }),
+        onDestinationSelected: _selectDestination,
         destinations: [
           for (final destination in _destinations)
             NavigationDestination(
@@ -462,18 +456,90 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
   }
 }
 
+class _AccountMenu extends StatelessWidget {
+  const _AccountMenu({
+    required this.profile,
+    required this.role,
+    required this.compact,
+    required this.onAction,
+  });
+
+  final AccountProfile profile;
+  final UserRole role;
+  final bool compact;
+  final ValueChanged<_AccountAction> onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final avatar = ProfileAvatar(
+      name: profile.name,
+      photo: profile.photo,
+      radius: compact ? 17 : 20,
+    );
+    return PopupMenuButton<_AccountAction>(
+      tooltip: 'Account menu',
+      offset: const Offset(0, 48),
+      onSelected: onAction,
+      itemBuilder: (context) => [
+        for (final (value, icon, label) in const [
+          (_AccountAction.profile, Icons.person_outline, 'Profile'),
+          (_AccountAction.settings, Icons.settings_outlined, 'Settings'),
+          (_AccountAction.signOut, Icons.logout, 'Log out'),
+        ])
+          PopupMenuItem(
+            value: value,
+            child: Row(
+              children: [
+                Icon(icon, size: 20),
+                const SizedBox(width: 12),
+                Text(label),
+              ],
+            ),
+          ),
+      ],
+      child: compact
+          ? SizedBox(width: 48, height: 48, child: Center(child: avatar))
+          : Row(
+              children: [
+                avatar,
+                const SizedBox(width: 10),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 176),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        shortName(profile.name),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      Text(
+                        role.label,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 4),
+                const Icon(Icons.arrow_drop_down),
+              ],
+            ),
+    );
+  }
+}
+
 class _DesktopSidebar extends StatelessWidget {
   const _DesktopSidebar({
     required this.destinations,
     required this.selectedIndex,
     required this.onSelected,
-    required this.onSignOut,
   });
 
   final List<_Destination> destinations;
   final int? selectedIndex;
   final ValueChanged<int> onSelected;
-  final VoidCallback onSignOut;
 
   @override
   Widget build(BuildContext context) {
@@ -506,15 +572,6 @@ class _DesktopSidebar extends StatelessWidget {
                   onTap: () => onSelected(index),
                 ),
               const Spacer(),
-              // _SidebarItem(
-              //   destination: const _Destination(
-              //     'Sign out',
-              //     Icons.logout,
-              //     Icons.logout,
-              //   ),
-              //   selected: false,
-              //   onTap: onSignOut,
-              // ),
               const SizedBox(height: 12),
             ],
           ),
@@ -578,489 +635,6 @@ class _SidebarItem extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class _TopBar extends StatefulWidget {
-  const _TopBar({
-    required this.role,
-    required this.name,
-    required this.onAccountAction,
-    required this.onNotificationsTap,
-  });
-
-  final UserRole role;
-  final String name;
-  final ValueChanged<String> onAccountAction;
-  final VoidCallback onNotificationsTap;
-
-  @override
-  State<_TopBar> createState() => _TopBarState();
-}
-
-class _TopBarState extends State<_TopBar> {
-  bool _accountMenuOpen = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 76,
-      padding: const EdgeInsets.symmetric(horizontal: 24),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(bottom: BorderSide(color: AppColors.border)),
-      ),
-      child: Row(
-        children: [
-          const Spacer(),
-          IconButton(
-            onPressed: widget.onNotificationsTap,
-            tooltip: 'Notifications',
-            icon: const Icon(Icons.notifications_none),
-          ),
-          const SizedBox(width: 8),
-          PopupMenuButton<String>(
-            offset: const Offset(0, 56),
-            onOpened: () => setState(() => _accountMenuOpen = true),
-            onCanceled: () => setState(() => _accountMenuOpen = false),
-            onSelected: (action) {
-              setState(() => _accountMenuOpen = false);
-              widget.onAccountAction(action);
-            },
-            color: Colors.white,
-            itemBuilder: (context) => [
-              const PopupMenuItem(
-                value: 'profile',
-                child: Row(
-                  children: [
-                    Icon(Icons.person_outline, size: 20),
-                    SizedBox(width: 12),
-                    Text('Profile'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'sign-out',
-                child: Row(
-                  children: [
-                    Icon(Icons.logout, size: 20),
-                    SizedBox(width: 12),
-                    Text('Log out'),
-                  ],
-                ),
-              ),
-            ],
-            child: Row(
-              children: [
-                CircleAvatar(
-                  backgroundColor: AppColors.csunRed,
-                  foregroundColor: Colors.white,
-                  child: Text(
-                    initialsFor(widget.name),
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      shortName(widget.name),
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    Text(
-                      widget.role.label,
-                      style: const TextStyle(
-                        color: AppColors.muted,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(width: 4),
-                AnimatedRotation(
-                  turns: _accountMenuOpen ? 0.5 : 0,
-                  duration: const Duration(milliseconds: 180),
-                  curve: Curves.easeInOut,
-                  child: const Icon(Icons.arrow_drop_down),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _NotificationsPanel extends StatelessWidget {
-  const _NotificationsPanel({
-    required this.records,
-    required this.onSeeMore,
-    this.isBottomSheet = false,
-  });
-
-  final Future<List<_NotificationRecord>>? records;
-  final VoidCallback onSeeMore;
-  final bool isBottomSheet;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      elevation: 4,
-      shadowColor: Colors.black.withValues(alpha: 0.16),
-      borderRadius: isBottomSheet
-          ? const BorderRadius.vertical(top: Radius.circular(18))
-          : BorderRadius.circular(12),
-      color: const Color(0xFFFCFCFD),
-      child: SizedBox(
-        width: isBottomSheet ? double.infinity : 340,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 480),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Notifications',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: 8),
-                const Divider(height: 1),
-                Flexible(
-                  child: FutureBuilder<List<_NotificationRecord>>(
-                    future: records,
-                    builder: (context, snapshot) {
-                      if (snapshot.hasError) {
-                        return const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 12),
-                          child: Text('Could not load equipment updates.'),
-                        );
-                      }
-                      if (snapshot.connectionState == ConnectionState.waiting) {
-                        return const LinearProgressIndicator();
-                      }
-                      final items =
-                          snapshot.data ?? const <_NotificationRecord>[];
-                      if (items.isEmpty) {
-                        return const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 12),
-                          child: Text('No equipment updates right now.'),
-                        );
-                      }
-                      return ListView(
-                        primary: false,
-                        shrinkWrap: true,
-                        children: [
-                          for (final item in items.take(3))
-                            _NotificationItem(
-                              icon: item.icon,
-                              title: item.title,
-                              timeLabel: item.ageLabel,
-                              message: item.message,
-                            ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-                const Divider(height: 20),
-                SizedBox(
-                  width: double.infinity,
-                  child: TextButton(
-                    onPressed: onSeeMore,
-                    child: const Text('See More'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _NotificationItem extends StatelessWidget {
-  const _NotificationItem({
-    required this.icon,
-    required this.title,
-    required this.timeLabel,
-    required this.message,
-  });
-
-  final IconData icon;
-  final String title;
-  final String timeLabel;
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: AppColors.csunRed.withValues(alpha: 0.1),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(icon, color: AppColors.csunRed, size: 18),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        title,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      timeLabel,
-                      style: const TextStyle(
-                        color: AppColors.muted,
-                        fontSize: 11,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  message,
-                  style: const TextStyle(
-                    color: AppColors.muted,
-                    fontSize: 12,
-                    height: 1.3,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _NotificationHistoryDialog extends StatefulWidget {
-  const _NotificationHistoryDialog({required this.records});
-
-  final Future<List<_NotificationRecord>> records;
-
-  @override
-  State<_NotificationHistoryDialog> createState() =>
-      _NotificationHistoryDialogState();
-}
-
-class _NotificationHistoryDialogState
-    extends State<_NotificationHistoryDialog> {
-  final _searchController = TextEditingController();
-  String _selectedFilter = 'All';
-
-  static const _filters = [
-    'All',
-    'Today',
-    'Last 7 days',
-    'Last 30 days',
-    'Older than 30 days',
-  ];
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  List<_NotificationRecord> _filter(List<_NotificationRecord> notifications) {
-    final query = _searchController.text.trim().toLowerCase();
-
-    final filtered = notifications.where((notification) {
-      final matchesSearch =
-          query.isEmpty ||
-          notification.title.toLowerCase().contains(query) ||
-          notification.message.toLowerCase().contains(query);
-      final matchesDate = switch (_selectedFilter) {
-        'All' => true,
-        'Today' => notification.ageInHours < 24,
-        'Last 7 days' => notification.ageInHours <= 7 * 24,
-        'Last 30 days' => notification.ageInHours <= 30 * 24,
-        'Older than 30 days' => notification.ageInHours > 30 * 24,
-        _ => true,
-      };
-
-      return matchesSearch && matchesDate;
-    }).toList();
-    filtered.sort((a, b) => a.ageInHours.compareTo(b.ageInHours));
-    return filtered;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Dialog(
-      backgroundColor: const Color(0xFFFCFCFD),
-      elevation: 3,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 620),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Text(
-                    'All notifications',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    tooltip: 'Close',
-                    icon: const Icon(Icons.close),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _searchController,
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(
-                  hintText: 'Search notifications',
-                  prefixIcon: Icon(Icons.search),
-                ),
-              ),
-              const SizedBox(height: 12),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (final filter in _filters) ...[
-                      FilterChip(
-                        label: Text(filter),
-                        selected: _selectedFilter == filter,
-                        showCheckmark: false,
-                        onSelected: (_) => setState(() {
-                          _selectedFilter = filter;
-                        }),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              Flexible(
-                child: FutureBuilder<List<_NotificationRecord>>(
-                  future: widget.records,
-                  builder: (context, snapshot) {
-                    if (snapshot.hasError) {
-                      return const Center(
-                        child: Text('Could not load equipment updates.'),
-                      );
-                    }
-                    if (!snapshot.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    final notifications = _filter(snapshot.data!);
-                    if (notifications.isEmpty) {
-                      return const Center(
-                        child: Text('No notifications match your filters.'),
-                      );
-                    }
-                    return ListView.separated(
-                      primary: false,
-                      padding: EdgeInsets.zero,
-                      itemCount: notifications.length,
-                      separatorBuilder: (_, _) => const Divider(height: 1),
-                      itemBuilder: (_, index) => _NotificationHistoryItem(
-                        notification: notifications[index],
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _NotificationHistoryItem extends StatelessWidget {
-  const _NotificationHistoryItem({required this.notification});
-
-  final _NotificationRecord notification;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(notification.icon, color: AppColors.csunRed),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  notification.title,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  notification.message,
-                  style: const TextStyle(color: AppColors.muted, fontSize: 12),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  notification.ageLabel,
-                  style: const TextStyle(color: AppColors.muted, fontSize: 11),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _NotificationRecord {
-  const _NotificationRecord({
-    required this.icon,
-    required this.title,
-    required this.message,
-    required this.ageInHours,
-  });
-
-  final IconData icon;
-  final String title;
-  final String message;
-  final int ageInHours;
-
-  String get ageLabel {
-    if (ageInHours == 0) return 'Today';
-    if (ageInHours == 1) return '1 hour ago';
-    if (ageInHours < 24) return '$ageInHours hours ago';
-    final days = ageInHours ~/ 24;
-    return days == 1 ? '1 day ago' : '$days days ago';
   }
 }
 

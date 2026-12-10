@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../core/theme/app_theme.dart';
+
 import '../models/equipment.dart';
 import '../services/reservation_service.dart';
 
@@ -15,7 +17,7 @@ Future<void> showEquipmentReservationFlow({
     context: context,
     builder: (dialogContext) {
       return AlertDialog(
-        backgroundColor: const Color(0xFFFCFCFD),
+        backgroundColor: AppPalette.of(context).panel,
         elevation: 2,
         shadowColor: Colors.black.withValues(alpha: 0.1),
         title: Text(

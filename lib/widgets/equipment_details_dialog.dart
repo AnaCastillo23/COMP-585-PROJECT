@@ -1,215 +1,128 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../core/theme/app_theme.dart';
 import '../models/equipment.dart';
+import 'equipment_product_details.dart';
 
-class EquipmentDetailsDialog extends StatefulWidget {
-  const EquipmentDetailsDialog({super.key, required this.equipment});
+enum EquipmentDetailsAction { request, edit, manage }
+
+class EquipmentDetailsDialog extends StatelessWidget {
+  const EquipmentDetailsDialog({
+    super.key,
+    required this.equipment,
+    this.staffUnits,
+  });
 
   final Equipment equipment;
+  final Widget? staffUnits;
 
-  static Future<void> show(BuildContext context, Equipment equipment) {
-    return showDialog<void>(
+  static Future<EquipmentDetailsAction?> show(
+    BuildContext context,
+    Equipment equipment, {
+    Widget? staffUnits,
+  }) async {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final route = DialogRoute<EquipmentDetailsAction>(
       context: context,
-      builder: (_) => EquipmentDetailsDialog(equipment: equipment),
+      themes: InheritedTheme.capture(from: context, to: navigator.context),
+      builder: (_) =>
+          EquipmentDetailsDialog(equipment: equipment, staffUnits: staffUnits),
     );
-  }
-
-  @override
-  State<EquipmentDetailsDialog> createState() => _EquipmentDetailsDialogState();
-}
-
-class _EquipmentDetailsDialogState extends State<EquipmentDetailsDialog> {
-  final _pageController = PageController();
-  int _currentPage = 0;
-
-  @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
+    final result = await navigator.push(route);
+    // Finish the exit animation before opening a reservation or edit dialog.
+    await route.completed;
+    return result;
   }
 
   @override
   Widget build(BuildContext context) {
-    final equipment = widget.equipment;
-    final images = equipment.imageBytesList.isNotEmpty
-        ? equipment.imageBytesList
-        : equipment.imageBytes == null
-        ? const []
-        : [equipment.imageBytes!];
-
-    return AlertDialog(
-      backgroundColor: Colors.white,
+    final colors = AppPalette.of(context);
+    final media = MediaQuery.of(context);
+    final height = math.min(740.0, media.size.height * 0.90);
+    final isStaff = staffUnits != null;
+    return Dialog(
+      backgroundColor: colors.surface,
       surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-      content: SizedBox(
-        width: 560,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: SizedBox(
-                  height: 260,
-                  width: double.infinity,
-                  child: Stack(
-                    children: [
-                      Positioned.fill(
-                        child: ColoredBox(
-                          color: const Color(0xFFF1F3F6),
-                          child: images.isEmpty
-                              ? Center(
-                                  child: Icon(
-                                    equipment.icon,
-                                    size: 56,
-                                    color: Colors.black38,
-                                  ),
-                                )
-                              : PageView.builder(
-                                  key: const Key(
-                                    'student-equipment-image-carousel',
-                                  ),
-                                  controller: _pageController,
-                                  itemCount: images.length,
-                                  onPageChanged: (index) {
-                                    setState(() => _currentPage = index);
-                                  },
-                                  itemBuilder: (context, index) => Image.memory(
-                                    images[index],
-                                    key: Key('student-equipment-photo-$index'),
-                                    fit: BoxFit.contain,
-                                    gaplessPlayback: true,
-                                    errorBuilder: (_, _, _) => Center(
-                                      child: Icon(
-                                        equipment.icon,
-                                        size: 56,
-                                        color: Colors.black38,
-                                      ),
-                                    ),
-                                  ),
-                                ),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox(
+        width: 820,
+        height: height,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            EquipmentProductHeader(
+              equipment: equipment,
+              compact: height < 450,
+              galleryKey: Key(
+                isStaff
+                    ? 'item-details-image-carousel'
+                    : 'student-equipment-image-carousel',
+              ),
+              onClose: () => Navigator.of(context).pop(),
+            ),
+            Expanded(
+              child: EquipmentDetailTabs(
+                equipment: equipment,
+                fillHeight: true,
+                units: staffUnits,
+              ),
+            ),
+            Divider(height: 1, color: colors.border),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+              child: isStaff
+                  ? Row(
+                      children: [
+                        IconButton.outlined(
+                          tooltip: 'Edit equipment',
+                          onPressed: () =>
+                              Navigator.of(context)
+                                  .pop(EquipmentDetailsAction.edit),
+                          icon: const Icon(Icons.edit_outlined),
                         ),
-                      ),
-                      if (images.length > 1) ...[
-                        Positioned(
-                          left: 8,
-                          top: 0,
-                          bottom: 0,
-                          child: Center(
-                            child: IconButton.filled(
-                              tooltip: 'Previous image',
-                              onPressed: _currentPage == 0
-                                  ? null
-                                  : () => _pageController.previousPage(
-                                      duration: const Duration(
-                                        milliseconds: 250,
-                                      ),
-                                      curve: Curves.easeInOut,
-                                    ),
-                              style: IconButton.styleFrom(
-                                backgroundColor: Colors.white.withValues(
-                                  alpha: 0.9,
-                                ),
-                                foregroundColor: AppColors.ink,
-                                minimumSize: const Size(40, 40),
-                                padding: EdgeInsets.zero,
-                              ),
-                              icon: const Icon(Icons.chevron_left),
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          right: 8,
-                          top: 0,
-                          bottom: 0,
-                          child: Center(
-                            child: IconButton.filled(
-                              tooltip: 'Next image',
-                              onPressed: _currentPage == images.length - 1
-                                  ? null
-                                  : () => _pageController.nextPage(
-                                      duration: const Duration(
-                                        milliseconds: 250,
-                                      ),
-                                      curve: Curves.easeInOut,
-                                    ),
-                              style: IconButton.styleFrom(
-                                backgroundColor: Colors.white.withValues(
-                                  alpha: 0.9,
-                                ),
-                                foregroundColor: AppColors.ink,
-                                minimumSize: const Size(40, 40),
-                                padding: EdgeInsets.zero,
-                              ),
-                              icon: const Icon(Icons.chevron_right),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () =>
+                                Navigator.of(context)
+                                    .pop(EquipmentDetailsAction.manage),
+                            child: const Text(
+                              'Waitlist & care guide',
+                              textAlign: TextAlign.center,
                             ),
                           ),
                         ),
                       ],
-                    ],
-                  ),
-                ),
-              ),
-              if (images.length > 1) ...[
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    for (var index = 0; index < images.length; index++)
-                      Container(
-                        width: _currentPage == index ? 18 : 7,
-                        height: 7,
-                        margin: const EdgeInsets.symmetric(horizontal: 3),
-                        decoration: BoxDecoration(
-                          color: _currentPage == index
-                              ? AppColors.csunRed
-                              : const Color(0xFFC9CED6),
-                          borderRadius: BorderRadius.circular(4),
+                    )
+                  : Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            equipment.isAvailable
+                                ? '${equipment.availableUnits} available'
+                                : 'No units available',
+                            style: TextStyle(color: colors.muted),
+                          ),
                         ),
-                      ),
-                  ],
-                ),
-              ],
-              const SizedBox(height: 18),
-              Text(
-                equipment.name,
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 6),
-              Text(
-                equipment.category,
-                style: const TextStyle(
-                  color: AppColors.csunRed,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              if (equipment.description.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text(equipment.description),
-              ],
-              const SizedBox(height: 12),
-              Text(
-                equipment.isAvailable
-                    ? '${equipment.availableUnits} of ${equipment.totalUnits} '
-                          'units available'
-                    : 'Currently unavailable',
-                style: const TextStyle(
-                  color: AppColors.muted,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () =>
+                              Navigator.of(context)
+                                  .pop(EquipmentDetailsAction.request),
+                          child: Text(
+                            equipment.isAvailable ? 'Reserve' : 'Join waitlist',
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
-        ),
-      ],
     );
   }
 }

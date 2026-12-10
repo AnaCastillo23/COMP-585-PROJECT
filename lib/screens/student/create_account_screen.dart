@@ -88,7 +88,7 @@ This is sample text for a class project and is not a legal agreement.
 
         return StatefulBuilder(
           builder: (context, setDialogState) => AlertDialog(
-            backgroundColor: Colors.white,
+            backgroundColor: AppPalette.of(context).surface,
             title: const Text('Terms and Conditions'),
             content: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 480, maxHeight: 400),
@@ -409,9 +409,12 @@ class _CreateAccountPanel extends StatelessWidget {
                   style: Theme.of(context).textTheme.headlineMedium,
                 ),
                 const SizedBox(height: 8),
-                const Text(
+                Text(
                   'Create a student account to get started.',
-                  style: TextStyle(color: AppColors.muted, fontSize: 15),
+                  style: TextStyle(
+                    color: AppPalette.of(context).muted,
+                    fontSize: 15,
+                  ),
                 ),
                 const SizedBox(height: 28),
                 TextFormField(

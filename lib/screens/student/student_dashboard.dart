@@ -12,10 +12,6 @@ import '../../services/equipment_service.dart';
 import '../../services/reservation_service.dart';
 import '../../widgets/equipment_card.dart';
 import '../../widgets/equipment_reservation_flow.dart';
-import '../../services/tutorial_service.dart';
-import 'tutorial_screen.dart';
-
-import 'package:firebase_auth/firebase_auth.dart';
 
 class StudentDashboardScreen extends StatefulWidget {
   const StudentDashboardScreen({
@@ -25,11 +21,9 @@ class StudentDashboardScreen extends StatefulWidget {
     this.equipmentService,
     this.loanStream,
     this.studentUid = 'prototype-student',
-    this.checkFirstLoginTutorial = true,
     this.userName = '',
   });
 
-  final bool checkFirstLoginTutorial;
   final VoidCallback onBrowseAll;
   final ReservationService? reservationService;
   final EquipmentService? equipmentService;
@@ -102,8 +96,6 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
       setState(() {});
       if (_waitlistEntries.isNotEmpty) _handleRequestsChanged();
     });
-
-    unawaited(_maybeShowTutorial());
   }
 
   @override
@@ -133,23 +125,6 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
     } catch (_) {
       if (mounted) setState(() => _waitlistLoadFailed = true);
     }
-  }
-
-  Future<void> _maybeShowTutorial() async {
-    if (!widget.checkFirstLoginTutorial) return;
-
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return;
-
-    final service = TutorialService();
-    if (await service.hasSeenTutorial(uid)) return;
-    if (!mounted) return;
-
-    // Mark as seen up front so closing it any way (back button, skip) counts.
-    await service.markTutorialSeen(uid);
-    if (!mounted) return;
-
-    await showTutorial(context);
   }
 
   void _requestEquipment(Equipment equipment) {
@@ -220,9 +195,12 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                     style: Theme.of(context).textTheme.headlineMedium,
                   ),
                   const SizedBox(height: 6),
-                  const Text(
+                  Text(
                     'Find equipment for your next class project and keep track of every due date.',
-                    style: TextStyle(color: AppColors.muted, fontSize: 15),
+                    style: TextStyle(
+                      color: AppPalette.of(context).muted,
+                      fontSize: 15,
+                    ),
                   ),
                   const SizedBox(height: 22),
                   const _PolicyBanner(),
@@ -260,14 +238,14 @@ class _PolicyBanner extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFF1F2),
+        color: AppPalette.of(context).attention(Color(0xFFFFF1F2)),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppColors.csunRed.withValues(alpha: 0.25)),
       ),
-      child: const Row(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.info_outline, color: AppColors.csunRed),
+          Icon(Icons.info_outline, color: AppPalette.of(context).accent),
           SizedBox(width: 12),
           Expanded(
             child: Text(
@@ -355,8 +333,8 @@ class _DashboardContent extends StatelessWidget {
             TextButton(
               onPressed: onBrowseAll,
               style: TextButton.styleFrom(
-                foregroundColor: AppColors.softActionForeground,
-                backgroundColor: AppColors.softActionBackground,
+                foregroundColor: AppPalette.of(context).softActionForeground,
+                backgroundColor: AppPalette.of(context).softActionBackground,
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 shape: const StadiumBorder(),
               ),
@@ -424,9 +402,9 @@ class _StatCard extends StatelessWidget {
       width: 175,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppPalette.of(context).surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: AppPalette.of(context).border),
       ),
       child: Row(
         children: [
@@ -437,7 +415,7 @@ class _StatCard extends StatelessWidget {
               color: AppColors.csunRed.withValues(alpha: 0.09),
               borderRadius: BorderRadius.circular(9),
             ),
-            child: Icon(icon, color: AppColors.csunRed, size: 21),
+            child: Icon(icon, color: AppPalette.of(context).accent, size: 21),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -455,7 +433,10 @@ class _StatCard extends StatelessWidget {
                   label,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                  style: TextStyle(
+                    color: AppPalette.of(context).muted,
+                    fontSize: 12,
+                  ),
                 ),
               ],
             ),
@@ -490,16 +471,19 @@ class _EquipmentSummaryPanel extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppPalette.of(context).surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: AppPalette.of(context).border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.assignment_outlined, color: AppColors.csunRed),
+              Icon(
+                Icons.assignment_outlined,
+                color: AppPalette.of(context).accent,
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
@@ -512,36 +496,36 @@ class _EquipmentSummaryPanel extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 4),
-          const Text(
+          Text(
             'Ordered by the next required action',
-            style: TextStyle(color: AppColors.muted),
+            style: TextStyle(color: AppPalette.of(context).muted),
           ),
           const SizedBox(height: 16),
           if (requestLoadFailed)
-            const Text(
+            Text(
               'Some equipment requests could not be loaded.',
-              style: TextStyle(color: AppColors.csunRed),
+              style: TextStyle(color: AppPalette.of(context).accent),
             ),
           if (loanLoading)
-            const Padding(
+            Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
               child: Text(
                 'Loading your checked-out items…',
-                style: TextStyle(color: AppColors.muted),
+                style: TextStyle(color: AppPalette.of(context).muted),
               ),
             )
           else if (loanLoadFailed)
-            const Padding(
+            Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
               child: Text(
                 'Your checked-out items could not be loaded.',
-                style: TextStyle(color: AppColors.csunRed),
+                style: TextStyle(color: AppPalette.of(context).accent),
               ),
             )
           else if (actions.isEmpty)
-            const Text(
+            Text(
               'You do not currently have any equipment activity.',
-              style: TextStyle(color: AppColors.muted),
+              style: TextStyle(color: AppPalette.of(context).muted),
             )
           else
             for (var index = 0; index < actions.length; index++) ...[
@@ -664,13 +648,15 @@ class _EquipmentSummaryItem extends StatelessWidget {
         icon = Icons.inventory_2_outlined;
 
         if (action.deadline == null) {
-          color = AppColors.muted;
+          color = AppPalette.of(context).muted;
           statusText = 'Return date unavailable';
         } else {
           final remaining = action.deadline!.difference(currentTime);
           final urgent = remaining.inHours <= 120;
 
-          color = urgent ? AppColors.csunRed : AppColors.success;
+          color = urgent
+              ? AppPalette.of(context).accent
+              : AppPalette.of(context).success;
           statusText = _formatReturnTime(remaining);
         }
 
@@ -678,20 +664,20 @@ class _EquipmentSummaryItem extends StatelessWidget {
         icon = Icons.event_outlined;
 
         if (action.deadline == null) {
-          color = AppColors.muted;
+          color = AppPalette.of(context).muted;
           statusText = 'Pickup deadline unavailable';
         } else {
           final remaining = action.deadline!.difference(currentTime);
 
           color = remaining.inSeconds <= 0
-              ? AppColors.csunRed
-              : AppColors.warning;
+              ? AppPalette.of(context).accent
+              : AppPalette.of(context).warning;
           statusText = _formatPickupTime(remaining);
         }
 
       case _EquipmentActionType.waitlist:
         icon = Icons.format_list_numbered;
-        color = const Color(0xFF1565C0);
+        color = AppPalette.of(context).info;
         final position = action.waitlistPosition ?? 0;
         statusText = position > 0
             ? 'Waitlist position #$position'
@@ -722,7 +708,10 @@ class _EquipmentSummaryItem extends StatelessWidget {
               const SizedBox(height: 3),
               Text(
                 action.subtitle,
-                style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                style: TextStyle(
+                  color: AppPalette.of(context).muted,
+                  fontSize: 12,
+                ),
               ),
               const SizedBox(height: 6),
               Text(

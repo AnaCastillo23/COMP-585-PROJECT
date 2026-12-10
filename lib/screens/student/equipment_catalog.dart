@@ -36,8 +36,8 @@ class _EquipmentCatalogScreenState extends State<EquipmentCatalogScreen> {
   late final ReservationService _reservationService;
 
   // Created once so typing in the search box doesn't restart the stream.
-  late final Stream<List<Equipment>>? _stream =
-      widget.equipmentService?.watchEquipment();
+  late final Stream<List<Equipment>>? _stream = widget.equipmentService
+      ?.watchEquipment();
 
   String _query = '';
   String _category = 'All';
@@ -129,9 +129,9 @@ class _EquipmentCatalogScreenState extends State<EquipmentCatalogScreen> {
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
               const SizedBox(height: 6),
-              const Text(
+              Text(
                 'Search available cameras, audio kits, computers, and accessories.',
-                style: TextStyle(color: AppColors.muted),
+                style: TextStyle(color: AppPalette.of(context).muted),
               ),
               const SizedBox(height: 20),
               TextField(

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../core/utils/image_compress.dart';
 import '../../models/equipment.dart';
 import '../../services/equipment_service.dart';
@@ -222,16 +223,16 @@ class _EquipmentFormDialogState extends State<_EquipmentFormDialog> {
     if (_images.isEmpty) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(8),
-        child: const SizedBox(
+        child: SizedBox(
           height: 150,
           width: double.infinity,
           child: ColoredBox(
-            color: Color(0xFFF1F3F6),
+            color: AppPalette.of(context).neutral(Color(0xFFF1F3F6)),
             child: Center(
               child: Icon(
                 Icons.image_outlined,
                 size: 40,
-                color: Colors.black38,
+                color: AppPalette.of(context).muted,
               ),
             ),
           ),
@@ -284,7 +285,7 @@ class _EquipmentFormDialogState extends State<_EquipmentFormDialog> {
     final hasImage = _images.isNotEmpty;
 
     return AlertDialog(
-      backgroundColor: Colors.white,
+      backgroundColor: AppPalette.of(context).surface,
       title: Text(_isNew ? 'Add equipment' : 'Edit equipment'),
       content: SizedBox(
         width: 420,
@@ -330,7 +331,11 @@ class _EquipmentFormDialogState extends State<_EquipmentFormDialog> {
                 TextFormField(
                   controller: _description,
                   maxLines: 3,
-                  decoration: const InputDecoration(labelText: 'Description'),
+                  decoration: const InputDecoration(
+                    labelText: 'Description',
+                    helperText: 'Use one “Label: value” line per specification if needed.',
+                    helperMaxLines: 2,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 TextFormField(

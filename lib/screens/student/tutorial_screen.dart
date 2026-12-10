@@ -3,27 +3,33 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/mock_data.dart';
+import '../../models/user_role.dart';
 import '../../widgets/equipment_card.dart';
 import 'tutorial_demo_screen.dart';
 
-/// Opens the intro tutorial full screen. Used for first login and for the
-/// "Replay tutorial" button on the profile screen.
-///
-/// Flow: intro slides, then "Try it yourself" opens the practice dashboard.
-Future<void> showTutorial(BuildContext context) {
+const currentTutorialVersion = 2;
+
+/// Students can continue to a mock practice dashboard; staff see a read-only tour.
+Future<void> showTutorial(
+  BuildContext context, {
+  UserRole role = UserRole.student,
+}) {
   return Navigator.of(context).push<void>(
     MaterialPageRoute(
       fullscreenDialog: true,
       builder: (routeContext) => TutorialScreen(
+        role: role,
         onFinished: () => Navigator.of(routeContext).pop(),
-        onTryIt: () => Navigator.of(routeContext).pushReplacement(
-          MaterialPageRoute<void>(
-            fullscreenDialog: true,
-            builder: (demoContext) => TutorialDemoScreen(
-              onFinished: () => Navigator.of(demoContext).pop(),
-            ),
-          ),
-        ),
+        onTryIt: role == UserRole.staff
+            ? null
+            : () => Navigator.of(routeContext).pushReplacement(
+                MaterialPageRoute<void>(
+                  fullscreenDialog: true,
+                  builder: (demoContext) => TutorialDemoScreen(
+                    onFinished: () => Navigator.of(demoContext).pop(),
+                  ),
+                ),
+              ),
       ),
     ),
   );
@@ -47,7 +53,7 @@ class _TutorialSlide {
   final double previewWidth;
 }
 
-final _slides = <_TutorialSlide>[
+final _studentSlides = <_TutorialSlide>[
   const _TutorialSlide(
     icon: Icons.waving_hand_outlined,
     title: 'Welcome to Equipment Checkout',
@@ -92,19 +98,16 @@ final _slides = <_TutorialSlide>[
     previewWidth: 280,
     preview: () => SizedBox(
       height: 336,
-      child: EquipmentCard(
-        equipment: mockEquipment.first,
-        onReserve: () {},
-      ),
+      child: EquipmentCard(equipment: mockEquipment.first, onReserve: () {}),
     ),
   ),
   _TutorialSlide(
     icon: Icons.format_list_numbered,
     title: 'Join the waitlist',
     body:
-        'If every unit is checked out, you can join the waitlist. Your '
-        'position shows in My Rentals. When an item is assigned to you, your '
-        'one-day pickup window begins.',
+        'If no unit is available, choose Join waitlist. Your position shows in '
+        'My Rentals. When staff offers you the next pickup, the item moves to '
+        'Pending Pickup and your 24-hour pickup window begins.',
     preview: () => const _PreviewRentalCard(
       icon: Icons.format_list_numbered,
       color: Color(0xFF1565C0),
@@ -122,13 +125,86 @@ final _slides = <_TutorialSlide>[
     previewWidth: 360,
     preview: () => const _RentalsScreenPreview(),
   ),
+  const _TutorialSlide(
+    icon: Icons.qr_code_2,
+    title: 'Show your QR code at pickup',
+    body:
+        'Open the account menu, choose Profile, and tap Show student QR. '
+        'Staff can scan it to find your account, or look up your student ID if '
+        'scanning is not available. Bring your student ID for pickup.',
+  ),
+  const _TutorialSlide(
+    icon: Icons.notifications_outlined,
+    title: 'Watch for updates',
+    body:
+        'The bell shows pickup and return updates. The number shows how many '
+        'are new and clears when you open it. To change your appearance or '
+        'replay this tour, open the account menu and choose Settings.',
+  ),
+];
+
+const _staffSlides = <_TutorialSlide>[
+  _TutorialSlide(
+    icon: Icons.dashboard_outlined,
+    title: 'Staff lending walkthrough',
+    body:
+        'Use Dashboard for quick actions, Inventory for equipment and unit labels, '
+        'and Checkouts / Returns for active loans. On a phone, these sections are '
+        'in the bottom navigation bar.',
+  ),
+  _TutorialSlide(
+    icon: Icons.qr_code_scanner,
+    title: 'Find a student and check out a unit',
+    body:
+        'Choose Start checkout. Scan the student QR or type their CSUN ID. '
+        'Previous borrowers appear as you type; for a new borrower, enter all nine '
+        'digits and choose Find student. Scan the unit QR or choose an eligible unit. '
+        'Verify the student and unit before pressing Confirm checkout.',
+  ),
+  _TutorialSlide(
+    icon: Icons.event_available_outlined,
+    title: 'Check out a reservation',
+    body:
+        'Open Reservations and select the pickup to load the student and held unit. '
+        'The hold lasts 24 hours. The two-week loan starts only after you confirm checkout.',
+  ),
+  _TutorialSlide(
+    icon: Icons.assignment_return_outlined,
+    title: 'Return the exact unit',
+    body:
+        'Choose Return and scan the unit or start typing its tag to find an active '
+        'checkout. Verify the unit before confirming. Mark for maintenance only if it '
+        'should stay unavailable. Unit QR labels are under Inventory → item details → Units.',
+  ),
+  _TutorialSlide(
+    icon: Icons.format_list_numbered,
+    title: 'Offer the next waitlist pickup',
+    body:
+        'When a unit is available and students are waiting, it appears in Waitlist '
+        'ready on the dashboard. Choose Offer next pickup to give the next student a '
+        '24-hour hold. Check Reservations when the student comes to the desk.',
+  ),
+  _TutorialSlide(
+    icon: Icons.notifications_outlined,
+    title: 'Watch for updates',
+    body:
+        'The bell counts new pickups and overdue returns. Opening it clears the '
+        'count. Use your account menu to edit your profile, change appearance, '
+        'or replay this walkthrough.',
+  ),
 ];
 
 class TutorialScreen extends StatefulWidget {
-  const TutorialScreen({super.key, required this.onFinished, this.onTryIt});
+  const TutorialScreen({
+    super.key,
+    required this.onFinished,
+    this.onTryIt,
+    this.role = UserRole.student,
+  });
 
-  /// Called when the student taps Skip (or finishes, if [onTryIt] is null).
+  /// Called when the user taps Skip (or finishes, if [onTryIt] is null).
   final VoidCallback onFinished;
+  final UserRole role;
 
   /// If set, the last slide's button becomes "Try it yourself" and calls this.
   final VoidCallback? onTryIt;
@@ -140,6 +216,9 @@ class TutorialScreen extends StatefulWidget {
 class _TutorialScreenState extends State<TutorialScreen> {
   final PageController _controller = PageController();
   int _index = 0;
+
+  List<_TutorialSlide> get _slides =>
+      widget.role == UserRole.staff ? _staffSlides : _studentSlides;
 
   bool get _isLast => _index == _slides.length - 1;
 
@@ -181,7 +260,7 @@ class _TutorialScreenState extends State<TutorialScreen> {
       child: Focus(
         autofocus: true,
         child: Scaffold(
-          backgroundColor: Colors.white,
+          backgroundColor: AppPalette.of(context).surface,
           body: SafeArea(
             child: Column(
               children: [
@@ -280,7 +359,11 @@ class _SlidePage extends StatelessWidget {
                     color: AppColors.csunRed.withValues(alpha: 0.09),
                     shape: BoxShape.circle,
                   ),
-                  child: Icon(slide.icon, size: 44, color: AppColors.csunRed),
+                  child: Icon(
+                    slide.icon,
+                    size: 44,
+                    color: AppPalette.of(context).accent,
+                  ),
                 ),
               const SizedBox(height: 32),
               Text(
@@ -292,8 +375,8 @@ class _SlidePage extends StatelessWidget {
               Text(
                 slide.body,
                 textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: AppColors.muted,
+                style: TextStyle(
+                  color: AppPalette.of(context).muted,
                   fontSize: 16,
                   height: 1.5,
                 ),
@@ -324,9 +407,9 @@ class _PreviewFrame extends StatelessWidget {
             width: width,
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: const Color(0xFFF7F7F8),
+              color: AppPalette.of(context).neutral(Color(0xFFF7F7F8)),
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.border),
+              border: Border.all(color: AppPalette.of(context).border),
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withValues(alpha: 0.06),
@@ -458,7 +541,7 @@ class _NavOverviewPreview extends StatelessWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
       child: ColoredBox(
-        color: Colors.white,
+        color: AppPalette.of(context).surface,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -488,10 +571,10 @@ class _NavOverviewPreview extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         child: Row(
                           children: [
-                            const Icon(
+                            Icon(
                               Icons.arrow_back,
                               size: 14,
-                              color: AppColors.muted,
+                              color: AppPalette.of(context).muted,
                             ),
                             const SizedBox(width: 8),
                             Expanded(
@@ -576,7 +659,7 @@ class _RentalsScreenPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Column(
+    return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -588,7 +671,7 @@ class _RentalsScreenPreview extends StatelessWidget {
         _PreviewSectionTitle('Pending Pickup'),
         _PreviewRentalCard(
           icon: Icons.event_available_outlined,
-          color: AppColors.warning,
+          color: AppPalette.of(context).warning,
           name: 'Raspberry Pi 5',
           status: '5 hr 12 min remaining to pick up',
         ),
@@ -650,9 +733,9 @@ class _PreviewRentalCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppPalette.of(context).surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: AppPalette.of(context).border),
       ),
       child: Row(
         children: [
@@ -754,14 +837,14 @@ class _DashboardPreview extends StatelessWidget {
             ),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: const ShapeDecoration(
-                color: AppColors.background,
+              decoration: ShapeDecoration(
+                color: AppPalette.of(context).background,
                 shape: StadiumBorder(),
               ),
-              child: const Text(
+              child: Text(
                 'Browse all',
                 style: TextStyle(
-                  color: AppColors.csunRed,
+                  color: AppPalette.of(context).accent,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -789,9 +872,9 @@ class _PreviewStat extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppPalette.of(context).surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: AppPalette.of(context).border),
       ),
       child: Row(
         children: [
@@ -802,7 +885,7 @@ class _PreviewStat extends StatelessWidget {
               color: AppColors.csunRed.withValues(alpha: 0.09),
               borderRadius: BorderRadius.circular(9),
             ),
-            child: Icon(icon, color: AppColors.csunRed, size: 19),
+            child: Icon(icon, color: AppPalette.of(context).accent, size: 19),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -820,7 +903,10 @@ class _PreviewStat extends StatelessWidget {
                   label,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: AppColors.muted, fontSize: 11),
+                  style: TextStyle(
+                    color: AppPalette.of(context).muted,
+                    fontSize: 11,
+                  ),
                 ),
               ],
             ),
@@ -849,7 +935,9 @@ class _DotsIndicator extends StatelessWidget {
             width: i == index ? 24 : 8,
             height: 8,
             decoration: BoxDecoration(
-              color: i == index ? AppColors.csunRed : AppColors.border,
+              color: i == index
+                  ? AppColors.csunRed
+                  : AppPalette.of(context).border,
               borderRadius: BorderRadius.circular(4),
             ),
           ),

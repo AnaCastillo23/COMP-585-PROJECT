@@ -65,7 +65,7 @@ class _WaitlistReadyPanelState extends State<WaitlistReadyPanel> {
             margin: const EdgeInsets.only(top: 20),
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: const Color(0xFFFFF1F2),
+              color: AppPalette.of(context).attention(Color(0xFFFFF1F2)),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
                 color: AppColors.csunRed.withValues(alpha: 0.22),
@@ -76,9 +76,9 @@ class _WaitlistReadyPanelState extends State<WaitlistReadyPanel> {
               children: [
                 Row(
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.event_available_outlined,
-                      color: AppColors.csunRed,
+                      color: AppPalette.of(context).accent,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -90,13 +90,13 @@ class _WaitlistReadyPanelState extends State<WaitlistReadyPanel> {
                   ],
                 ),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   'Offer a 24-hour pickup to the first student in line.',
-                  style: TextStyle(color: AppColors.muted),
+                  style: TextStyle(color: AppPalette.of(context).muted),
                 ),
                 for (final pickup in pickups) ...[
                   const SizedBox(height: 10),
-                  const Divider(height: 1, color: AppColors.border),
+                  Divider(height: 1, color: AppPalette.of(context).border),
                   const SizedBox(height: 8),
                   _pickupRow(pickup),
                 ],
@@ -117,7 +117,7 @@ class _WaitlistReadyPanelState extends State<WaitlistReadyPanel> {
         ),
         Text(
           '${pickup.availableUnits} available · ${pickup.waitingStudents} waiting',
-          style: const TextStyle(color: AppColors.muted),
+          style: TextStyle(color: AppPalette.of(context).muted),
         ),
       ],
     );

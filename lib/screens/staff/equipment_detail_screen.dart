@@ -11,7 +11,7 @@ import '../../services/equipment_service.dart';
 import '../../services/firestore_equipment_detail_service.dart';
 import '../../services/firestore_reservation_service.dart';
 import '../../services/reservation_service.dart';
-import '../../widgets/equipment_image.dart';
+import '../../widgets/equipment_product_details.dart';
 import '../../widgets/lending_qr.dart';
 import 'equipment_form_dialog.dart';
 
@@ -296,7 +296,7 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
                     loansFailed: _loansFailed,
                   ),
                   if (i != item.units.length - 1)
-                    const Divider(height: 1, color: AppColors.border),
+                    Divider(height: 1, color: AppPalette.of(context).border),
                 ],
               ],
             ),
@@ -314,9 +314,9 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
         ),
       ),
       child: _waitlist.isEmpty
-          ? const Text(
+          ? Text(
               'Nobody is waiting for this item.',
-              style: TextStyle(color: AppColors.muted),
+              style: TextStyle(color: AppPalette.of(context).muted),
             )
           : Column(
               children: [
@@ -337,12 +337,13 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
                       children: [
                         CircleAvatar(
                           radius: 12,
-                          backgroundColor: const Color(0xFFE9EDF2),
+                          backgroundColor: AppPalette.of(context)
+                              .neutral(Color(0xFFE9EDF2)),
                           child: Text(
                             '${i + 1}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11,
-                              color: AppColors.ink,
+                              color: AppPalette.of(context).ink,
                             ),
                           ),
                         ),
@@ -363,8 +364,8 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
                                 Text(
                                   _waitlist[i].email,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: AppColors.muted,
+                                  style: TextStyle(
+                                    color: AppPalette.of(context).muted,
                                     fontSize: 11,
                                   ),
                                 ),
@@ -399,10 +400,10 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
     );
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F7F9),
+      backgroundColor: AppPalette.of(context).neutral(Color(0xFFF6F7F9)),
       appBar: AppBar(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
+        backgroundColor: AppPalette.of(context).surface,
+        surfaceTintColor: AppPalette.of(context).surface,
         title: Text(item.name),
         actions: [
           IconButton(
@@ -430,7 +431,17 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _Header(item: item),
+                Card(
+                  margin: EdgeInsets.zero,
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      EquipmentProductHeader(equipment: item),
+                      EquipmentDetailTabs(equipment: item),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 28),
                 _TwoColumn(
                   left: unitsSection,
@@ -450,87 +461,6 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
 }
 
 // ───────────────────────── Layout pieces ─────────────────────────
-
-/// Image on its own at the left; name, category, availability and details on
-/// the right.
-class _Header extends StatelessWidget {
-  const _Header({required this.item});
-
-  final Equipment item;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = constraints.maxWidth >= 600 ? 200.0 : 120.0;
-
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: SizedBox(
-                width: size,
-                height: size,
-                child: EquipmentImage(equipment: item),
-              ),
-            ),
-            const SizedBox(width: 24),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.name,
-                    style: Theme.of(context).textTheme.headlineMedium,
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      _Pill(
-                        label: item.category,
-                        foreground: AppColors.muted,
-                        background: const Color(0xFFE9EDF2),
-                      ),
-                      _Pill(
-                        label:
-                            '${item.availableUnits} of ${item.totalUnits} available',
-                        foreground: const Color(0xFF247A4A),
-                        background: const Color(0xFFDDF3E5),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  const Text(
-                    'Details',
-                    style: TextStyle(
-                      color: AppColors.muted,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    item.description.isEmpty
-                        ? 'No details added yet. Use Edit to add them.'
-                        : item.description,
-                    style: TextStyle(
-                      color: item.description.isEmpty
-                          ? AppColors.muted
-                          : AppColors.ink,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
 
 /// Two cards side by side on wide screens, stacked on narrow ones.
 class _TwoColumn extends StatelessWidget {
@@ -579,8 +509,8 @@ class _Section extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.border),
+        color: AppPalette.of(context).surface,
+        border: Border.all(color: AppPalette.of(context).border),
         borderRadius: BorderRadius.circular(9),
       ),
       child: Column(
@@ -639,12 +569,16 @@ class _TextSection extends StatelessWidget {
         children: [
           Text(
             empty ? emptyText : body,
-            style: TextStyle(color: empty ? AppColors.muted : AppColors.ink),
+            style: TextStyle(
+              color: empty
+                  ? AppPalette.of(context).muted
+                  : AppPalette.of(context).ink,
+            ),
           ),
           const SizedBox(height: 10),
-          const Text(
+          Text(
             'Shown to students when they check out this item.',
-            style: TextStyle(color: AppColors.muted, fontSize: 11),
+            style: TextStyle(color: AppPalette.of(context).muted, fontSize: 11),
           ),
         ],
       ),
@@ -698,26 +632,26 @@ class _UnitRow extends StatelessWidget {
   final bool loansLoaded;
   final bool loansFailed;
 
-  Widget? _info() {
+  Widget? _info(BuildContext context) {
     switch (unit.status) {
       case EquipmentStatus.unavailable:
         if (!loansLoaded) {
-          return const Text(
+          return Text(
             'Loading loan details...',
-            style: TextStyle(color: AppColors.muted, fontSize: 12),
+            style: TextStyle(color: AppPalette.of(context).muted, fontSize: 12),
           );
         }
         if (loansFailed) {
-          return const Text(
+          return Text(
             'Could not load loan details.',
-            style: TextStyle(color: AppColors.muted, fontSize: 12),
+            style: TextStyle(color: AppPalette.of(context).muted, fontSize: 12),
           );
         }
         final l = loan;
         if (l == null) {
-          return const Text(
+          return Text(
             'No active loan on record for this unit.',
-            style: TextStyle(color: AppColors.muted, fontSize: 12),
+            style: TextStyle(color: AppPalette.of(context).muted, fontSize: 12),
           );
         }
         final overdue = DateTime.now().isAfter(l.dueDate);
@@ -735,20 +669,22 @@ class _UnitRow extends StatelessWidget {
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: overdue ? FontWeight.w700 : FontWeight.w400,
-                color: overdue ? AppColors.csunRed : AppColors.muted,
+                color: overdue
+                    ? AppPalette.of(context).accent
+                    : AppPalette.of(context).muted,
               ),
             ),
           ],
         );
       case EquipmentStatus.reserved:
-        return const Text(
+        return Text(
           'Reserved, waiting for pickup',
-          style: TextStyle(color: AppColors.muted, fontSize: 12),
+          style: TextStyle(color: AppPalette.of(context).muted, fontSize: 12),
         );
       case EquipmentStatus.maintenance:
-        return const Text(
+        return Text(
           'In maintenance',
-          style: TextStyle(color: AppColors.muted, fontSize: 12),
+          style: TextStyle(color: AppPalette.of(context).muted, fontSize: 12),
         );
       case EquipmentStatus.available:
         return null;
@@ -758,7 +694,7 @@ class _UnitRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (fg, bg) = _statusColors(unit.status);
-    final info = _info();
+    final info = _info(context);
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),

@@ -48,14 +48,22 @@ emulator**. They all use `DemoOnly585!`.
    verify that the hold became a loan with the two-week due date.
 4. **Waitlist:** The demo recorder starts checked out as `EQ-2001`. Join its
    waitlist with the other student, then return the recorder as staff. Open
-   **Inventory → Demo Audio Recorder → Waitlist & care guide → Offer next
-   pickup**. The student's request moves from Waitlist to Pending Pickup.
+   **Dashboard → Waitlist ready → Offer next pickup**. The student's request
+   moves from Waitlist to Pending Pickup.
 5. **QR:** Show the student code from **Profile → Show student QR**. For a
    unit label, use its QR icon under **Inventory → item details → Units**.
    Display the code on a second screen so the staff device’s camera can see
    it. In staff checkout or return, press the corresponding **Scan** button
    and grant camera permission. Verify the record before confirming. If the
    camera is blocked, close the scanner and use the manual field.
+6. **Profile and settings:** In each role, use the account menu to open
+   **Profile → Edit profile**. Edit the name, add or remove a photo, then
+   check both the profile and header. In **Settings**, switch between Light,
+   Dark, and Use device setting. Sign in again to check that the choice was saved.
+7. **Tour and notifications:** Use **Settings → Replay tutorial** in each
+   role. With a student signed in, open the bell to clear the unread number.
+   After staff offers that student a pickup or records a return, the number
+   should increase. Open the bell and check that the new update appears.
 
 Student QR codes carry only an account reference; unit codes carry the unit
 tag. Neither code grants access or substitutes for checking the student's
