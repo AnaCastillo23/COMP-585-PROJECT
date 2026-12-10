@@ -33,7 +33,8 @@ class StaffDashboardScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final service = equipmentService ?? FirestoreEquipmentService();
-    final reservations = reservationService ?? FirestoreReservationService.shared;
+    final reservations =
+        reservationService ?? FirestoreReservationService.shared;
     final userName = this.userName.trim();
 
     return SingleChildScrollView(
@@ -46,9 +47,9 @@ class StaffDashboardScreen extends StatelessWidget {
             style: Theme.of(context).textTheme.headlineMedium,
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Monitor reservations, checkouts, returns, and equipment condition.',
-            style: TextStyle(color: AppColors.muted),
+            style: TextStyle(color: AppPalette.of(context).muted),
           ),
           const SizedBox(height: 22),
           _StatsRow(service: service),
@@ -176,20 +177,20 @@ class _StaffStat extends StatelessWidget {
       width: 190,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppPalette.of(context).surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: AppPalette.of(context).border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: AppColors.csunRed),
+          Icon(icon, color: AppPalette.of(context).accent),
           const SizedBox(height: 16),
           Text(
             value,
             style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700),
           ),
-          Text(label, style: const TextStyle(color: AppColors.muted)),
+          Text(label, style: TextStyle(color: AppPalette.of(context).muted)),
         ],
       ),
     );
@@ -325,7 +326,10 @@ class _QuickActions extends StatelessWidget {
     );
   }
 
-  Future<void> _openReservations(BuildContext context, LoanService loans) async {
+  Future<void> _openReservations(
+    BuildContext context,
+    LoanService loans,
+  ) async {
     final pickup = await showDialog<Reservation>(
       context: context,
       builder: (_) => _ReservationsDialog(service: reservationService),
@@ -388,10 +392,10 @@ class _FeaturedQuickAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.white,
+      color: AppPalette.of(context).surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
-        side: const BorderSide(color: AppColors.border),
+        side: BorderSide(color: AppPalette.of(context).border),
       ),
       child: InkWell(
         onTap: onTap,
@@ -419,8 +423,8 @@ class _FeaturedQuickAction extends StatelessWidget {
                   children: [
                     Text(
                       title,
-                      style: const TextStyle(
-                        color: AppColors.ink,
+                      style: TextStyle(
+                        color: AppPalette.of(context).ink,
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
                       ),
@@ -428,15 +432,15 @@ class _FeaturedQuickAction extends StatelessWidget {
                     const SizedBox(height: 4),
                     Text(
                       description,
-                      style: const TextStyle(
-                        color: AppColors.muted,
+                      style: TextStyle(
+                        color: AppPalette.of(context).muted,
                         fontSize: 13,
                       ),
                     ),
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_right, color: AppColors.muted),
+              Icon(Icons.chevron_right, color: AppPalette.of(context).muted),
             ],
           ),
         ),
@@ -462,10 +466,10 @@ class _QuickActionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.white,
+      color: AppPalette.of(context).surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
-        side: const BorderSide(color: AppColors.border),
+        side: BorderSide(color: AppPalette.of(context).border),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
@@ -477,12 +481,12 @@ class _QuickActionTile extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, color: AppColors.csunRed, size: 21),
+              Icon(icon, color: AppPalette.of(context).accent, size: 21),
               const Spacer(),
               Text(
                 title,
-                style: const TextStyle(
-                  color: AppColors.ink,
+                style: TextStyle(
+                  color: AppPalette.of(context).ink,
                   fontSize: 16,
                   fontWeight: FontWeight.w700,
                 ),
@@ -490,7 +494,10 @@ class _QuickActionTile extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 description,
-                style: const TextStyle(color: AppColors.muted, fontSize: 13),
+                style: TextStyle(
+                  color: AppPalette.of(context).muted,
+                  fontSize: 13,
+                ),
               ),
             ],
           ),
@@ -559,12 +566,16 @@ class _ReservationsDialogState extends State<_ReservationsDialog> {
         .clamp(0.0, 560.0)
         .toDouble();
     final now = DateTime.now();
-    final upcoming = _reservations.where((hold) =>
-        hold.status == ReservationStatus.pendingPickup && !hold.isExpiredAt(now),
-    ).toList();
+    final upcoming = _reservations
+        .where(
+          (hold) =>
+              hold.status == ReservationStatus.pendingPickup &&
+              !hold.isExpiredAt(now),
+        )
+        .toList();
 
     return AlertDialog(
-      backgroundColor: Colors.white,
+      backgroundColor: AppPalette.of(context).surface,
       surfaceTintColor: Colors.transparent,
       title: const Text('Upcoming reservations'),
       content: SizedBox(
@@ -576,14 +587,14 @@ class _ReservationsDialogState extends State<_ReservationsDialog> {
             ? Center(
                 child: Text(
                   'Could not load reservations: $_error',
-                  style: const TextStyle(color: AppColors.csunRed),
+                  style: TextStyle(color: AppPalette.of(context).accent),
                 ),
               )
             : upcoming.isEmpty
-            ? const Center(
+            ? Center(
                 child: Text(
                   'There are no upcoming pickups.',
-                  style: TextStyle(color: AppColors.muted),
+                  style: TextStyle(color: AppPalette.of(context).muted),
                 ),
               )
             : ListView.separated(
@@ -600,9 +611,9 @@ class _ReservationsDialogState extends State<_ReservationsDialog> {
                   );
 
                   return ListTile(
-                    leading: const Icon(
+                    leading: Icon(
                       Icons.event_outlined,
-                      color: AppColors.csunRed,
+                      color: AppPalette.of(context).accent,
                     ),
                     title: Text(reservation.equipmentName),
                     subtitle: Text(
@@ -727,7 +738,7 @@ class _IssueReportDialogState extends State<_IssueReportDialog> {
         final selectedUnit = _selectedUnit;
 
         return AlertDialog(
-          backgroundColor: Colors.white,
+          backgroundColor: AppPalette.of(context).surface,
           surfaceTintColor: Colors.transparent,
           title: const Text('Report an equipment issue'),
           content: SizedBox(
@@ -735,7 +746,7 @@ class _IssueReportDialogState extends State<_IssueReportDialog> {
             child: snapshot.hasError
                 ? Text(
                     'Could not load equipment: ${snapshot.error}',
-                    style: const TextStyle(color: AppColors.csunRed),
+                    style: TextStyle(color: AppPalette.of(context).accent),
                   )
                 : !snapshot.hasData
                 ? const Padding(
@@ -789,13 +800,17 @@ class _IssueReportDialogState extends State<_IssueReportDialog> {
                           const SizedBox(height: 8),
                           Text(
                             _searchError!,
-                            style: const TextStyle(color: AppColors.csunRed),
+                            style: TextStyle(
+                              color: AppPalette.of(context).accent,
+                            ),
                           ),
                         ],
                         if (reportableUnits.isEmpty)
-                          const Text(
+                          Text(
                             'There are no equipment units available to report.',
-                            style: TextStyle(color: AppColors.muted),
+                            style: TextStyle(
+                              color: AppPalette.of(context).muted,
+                            ),
                           )
                         else if (selectedUnit != null)
                           Container(
@@ -803,8 +818,11 @@ class _IssueReportDialogState extends State<_IssueReportDialog> {
                             margin: const EdgeInsets.only(top: 12),
                             padding: const EdgeInsets.all(14),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFF7F8FA),
-                              border: Border.all(color: AppColors.border),
+                              color: AppPalette.of(context)
+                                  .neutral(Color(0xFFF7F8FA)),
+                              border: Border.all(
+                                color: AppPalette.of(context).border,
+                              ),
                               borderRadius: BorderRadius.circular(9),
                             ),
                             child: Column(
@@ -819,8 +837,8 @@ class _IssueReportDialogState extends State<_IssueReportDialog> {
                                 const SizedBox(height: 4),
                                 Text(
                                   'Unit ID: ${selectedUnit.unit.id}',
-                                  style: const TextStyle(
-                                    color: AppColors.muted,
+                                  style: TextStyle(
+                                    color: AppPalette.of(context).muted,
                                   ),
                                 ),
                               ],
@@ -846,7 +864,9 @@ class _IssueReportDialogState extends State<_IssueReportDialog> {
                           const SizedBox(height: 8),
                           Text(
                             _error!,
-                            style: const TextStyle(color: AppColors.csunRed),
+                            style: TextStyle(
+                              color: AppPalette.of(context).accent,
+                            ),
                           ),
                         ],
                       ],
@@ -968,7 +988,7 @@ class _MaintenanceReleaseDialogState extends State<_MaintenanceReleaseDialog> {
         final selectedUnit = _selectedUnit;
 
         return AlertDialog(
-          backgroundColor: Colors.white,
+          backgroundColor: AppPalette.of(context).surface,
           surfaceTintColor: Colors.transparent,
           title: const Text('Take equipment off maintenance'),
           content: SizedBox(
@@ -976,7 +996,7 @@ class _MaintenanceReleaseDialogState extends State<_MaintenanceReleaseDialog> {
             child: snapshot.hasError
                 ? Text(
                     'Could not load equipment: ${snapshot.error}',
-                    style: const TextStyle(color: AppColors.csunRed),
+                    style: TextStyle(color: AppPalette.of(context).accent),
                   )
                 : !snapshot.hasData
                 ? const Padding(
@@ -1024,14 +1044,16 @@ class _MaintenanceReleaseDialogState extends State<_MaintenanceReleaseDialog> {
                         const SizedBox(height: 8),
                         Text(
                           _error!,
-                          style: const TextStyle(color: AppColors.csunRed),
+                          style: TextStyle(
+                            color: AppPalette.of(context).accent,
+                          ),
                         ),
                       ],
                       if (maintenanceUnits.isEmpty) ...[
                         const SizedBox(height: 12),
-                        const Text(
+                        Text(
                           'There are no items currently in maintenance.',
-                          style: TextStyle(color: AppColors.muted),
+                          style: TextStyle(color: AppPalette.of(context).muted),
                         ),
                       ] else if (selectedUnit != null)
                         Container(
@@ -1039,8 +1061,11 @@ class _MaintenanceReleaseDialogState extends State<_MaintenanceReleaseDialog> {
                           margin: const EdgeInsets.only(top: 12),
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF7F8FA),
-                            border: Border.all(color: AppColors.border),
+                            color: AppPalette.of(context)
+                                .neutral(Color(0xFFF7F8FA)),
+                            border: Border.all(
+                              color: AppPalette.of(context).border,
+                            ),
                             borderRadius: BorderRadius.circular(9),
                           ),
                           child: Column(
@@ -1064,7 +1089,9 @@ class _MaintenanceReleaseDialogState extends State<_MaintenanceReleaseDialog> {
                               const SizedBox(height: 4),
                               Text(
                                 'Unit ID: ${selectedUnit.unit.id}',
-                                style: const TextStyle(color: AppColors.muted),
+                                style: TextStyle(
+                                  color: AppPalette.of(context).muted,
+                                ),
                               ),
                             ],
                           ),
@@ -1165,7 +1192,7 @@ class _StudentLookupDialogState extends State<_StudentLookupDialog> {
 
     return AlertDialog(
       title: const Text('Find student'),
-      backgroundColor: Colors.white,
+      backgroundColor: AppPalette.of(context).surface,
       surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       constraints: BoxConstraints.tightFor(width: popupWidth),
@@ -1228,7 +1255,7 @@ class _StudentLookupDialogState extends State<_StudentLookupDialog> {
                     const SizedBox(height: 12),
                     Text(
                       _error!,
-                      style: const TextStyle(color: AppColors.csunRed),
+                      style: TextStyle(color: AppPalette.of(context).accent),
                     ),
                   ],
                   if (_student case final student?) ...[
@@ -1237,8 +1264,11 @@ class _StudentLookupDialogState extends State<_StudentLookupDialog> {
                       width: double.infinity,
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFF7F8FA),
-                        border: Border.all(color: AppColors.border),
+                        color: AppPalette.of(context)
+                            .neutral(Color(0xFFF7F8FA)),
+                        border: Border.all(
+                          color: AppPalette.of(context).border,
+                        ),
                         borderRadius: BorderRadius.circular(9),
                       ),
                       child: Column(
@@ -1246,16 +1276,16 @@ class _StudentLookupDialogState extends State<_StudentLookupDialog> {
                         children: [
                           Text(
                             student.name,
-                            style: const TextStyle(
-                              color: AppColors.ink,
+                            style: TextStyle(
+                              color: AppPalette.of(context).ink,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
                           const SizedBox(height: 4),
                           Text(
                             'Student ID: ${student.studentId}',
-                            style: const TextStyle(
-                              color: AppColors.muted,
+                            style: TextStyle(
+                              color: AppPalette.of(context).muted,
                               fontSize: 13,
                             ),
                           ),
@@ -1299,7 +1329,9 @@ class _StudentLookupDialogState extends State<_StudentLookupDialog> {
                         if (snapshot.hasError) {
                           return Text(
                             'Could not load this student\'s loans.\n${snapshot.error}',
-                            style: const TextStyle(color: AppColors.csunRed),
+                            style: TextStyle(
+                              color: AppPalette.of(context).accent,
+                            ),
                           );
                         }
                         if (!snapshot.hasData) {
@@ -1325,7 +1357,9 @@ class _StudentLookupDialogState extends State<_StudentLookupDialog> {
                                 _showReturnedLoans
                                     ? 'No returned loans.'
                                     : 'No items currently checked out.',
-                                style: TextStyle(color: AppColors.muted),
+                                style: TextStyle(
+                                  color: AppPalette.of(context).muted,
+                                ),
                               )
                             else
                               for (final loan in displayedLoans) ...[
@@ -1375,7 +1409,7 @@ class _StudentLoanTile extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: AppPalette.of(context).border),
         borderRadius: BorderRadius.circular(9),
       ),
       child: Column(
@@ -1388,7 +1422,7 @@ class _StudentLoanTile extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             '${loan.unitId} • Checked out ${_studentLoanDate(loan.checkedOutAt)}',
-            style: const TextStyle(color: AppColors.muted, fontSize: 12),
+            style: TextStyle(color: AppPalette.of(context).muted, fontSize: 12),
           ),
           const SizedBox(height: 8),
           Row(
@@ -1411,7 +1445,10 @@ class _StudentLoanTile extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 statusDate,
-                style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                style: TextStyle(
+                  color: AppPalette.of(context).muted,
+                  fontSize: 12,
+                ),
               ),
             ],
           ),
@@ -1522,8 +1559,8 @@ class _ActivityListState extends State<_ActivityList> {
               icon: const Icon(Icons.arrow_forward, size: 16),
               label: const Text('View all'),
               style: TextButton.styleFrom(
-                foregroundColor: AppColors.softActionForeground,
-                backgroundColor: AppColors.softActionBackground,
+                foregroundColor: AppPalette.of(context).softActionForeground,
+                backgroundColor: AppPalette.of(context).softActionBackground,
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 shape: const StadiumBorder(),
               ),
@@ -1580,8 +1617,8 @@ class _ActivityListState extends State<_ActivityList> {
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(vertical: 40),
                     decoration: BoxDecoration(
-                      color: Colors.white,
-                      border: Border.all(color: AppColors.border),
+                      color: AppPalette.of(context).surface,
+                      border: Border.all(color: AppPalette.of(context).border),
                       borderRadius: BorderRadius.circular(9),
                     ),
                     child: Center(
@@ -1589,7 +1626,7 @@ class _ActivityListState extends State<_ActivityList> {
                         all.isEmpty
                             ? 'No activity yet. Checkouts and returns will appear here.'
                             : 'No activity matches your filters.',
-                        style: const TextStyle(color: AppColors.muted),
+                        style: TextStyle(color: AppPalette.of(context).muted),
                       ),
                     ),
                   )
@@ -1605,8 +1642,8 @@ class _ActivityListState extends State<_ActivityList> {
                   children: [
                     Text(
                       'Showing ${pageItems.length} of ${filtered.length} activities',
-                      style: const TextStyle(
-                        color: AppColors.muted,
+                      style: TextStyle(
+                        color: AppPalette.of(context).muted,
                         fontSize: 12,
                       ),
                     ),
@@ -1704,8 +1741,8 @@ class _ActivityFilters extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.border),
+        color: AppPalette.of(context).surface,
+        border: Border.all(color: AppPalette.of(context).border),
         borderRadius: BorderRadius.circular(9),
       ),
       // LayoutBuilder is used to determine the available width and adjust the layout of the search and filter controls
@@ -1749,8 +1786,8 @@ class _ActivityFilters extends StatelessWidget {
             TextButton(
               onPressed: onClear,
               style: TextButton.styleFrom(
-                foregroundColor: AppColors.softActionForeground,
-                backgroundColor: AppColors.softActionBackground,
+                foregroundColor: AppPalette.of(context).softActionForeground,
+                backgroundColor: AppPalette.of(context).softActionBackground,
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 shape: const StadiumBorder(),
               ),
@@ -1817,8 +1854,8 @@ class _ActivityTable extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.border),
+        color: AppPalette.of(context).surface,
+        border: Border.all(color: AppPalette.of(context).border),
         borderRadius: BorderRadius.circular(9),
       ),
       child: Column(
@@ -1829,7 +1866,7 @@ class _ActivityTable extends StatelessWidget {
                 ? _ActivityWideRow(activity: activities[index])
                 : _ActivityCompactRow(activity: activities[index]),
             if (index != activities.length - 1)
-              const Divider(height: 1, color: AppColors.border),
+              Divider(height: 1, color: AppPalette.of(context).border),
           ],
         ],
       ),
@@ -1865,8 +1902,8 @@ class _HeaderLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       label,
-      style: const TextStyle(
-        color: AppColors.muted,
+      style: TextStyle(
+        color: AppPalette.of(context).muted,
         fontSize: 10,
         fontWeight: FontWeight.w700,
         letterSpacing: 0.3,
@@ -1905,13 +1942,19 @@ class _ActivityWideRow extends StatelessWidget {
               flex: 2,
               child: Text(
                 activity.timestamp,
-                style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                style: TextStyle(
+                  color: AppPalette.of(context).muted,
+                  fontSize: 12,
+                ),
               ),
             ),
-            const SizedBox(
+            SizedBox(
               // Would open an activity details page (not implemented yet).
               width: 20,
-              child: Icon(Icons.chevron_right, color: AppColors.muted),
+              child: Icon(
+                Icons.chevron_right,
+                color: AppPalette.of(context).muted,
+              ),
             ),
           ],
         ),
@@ -1937,9 +1980,12 @@ class _ActivityCompactRow extends StatelessWidget {
               Expanded(child: _ActivitySummary(activity: activity)),
               Text(
                 activity.timestamp,
-                style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                style: TextStyle(
+                  color: AppPalette.of(context).muted,
+                  fontSize: 12,
+                ),
               ),
-              const Icon(Icons.chevron_right, color: AppColors.muted),
+              Icon(Icons.chevron_right, color: AppPalette.of(context).muted),
             ],
           ),
           const SizedBox(height: 10),
@@ -1974,7 +2020,11 @@ class _ActivitySummary extends StatelessWidget {
             color: AppColors.csunRed.withValues(alpha: 0.1),
             shape: BoxShape.circle,
           ),
-          child: Icon(activity.icon, color: AppColors.csunRed, size: 19),
+          child: Icon(
+            activity.icon,
+            color: AppPalette.of(context).accent,
+            size: 19,
+          ),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -1985,8 +2035,8 @@ class _ActivitySummary extends StatelessWidget {
               Text(
                 activity.title,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: AppColors.ink,
+                style: TextStyle(
+                  color: AppPalette.of(context).ink,
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
                 ),
@@ -1995,7 +2045,10 @@ class _ActivitySummary extends StatelessWidget {
               Text(
                 activity.detail,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: AppColors.muted, fontSize: 11),
+                style: TextStyle(
+                  color: AppPalette.of(context).muted,
+                  fontSize: 11,
+                ),
               ),
             ],
           ),
@@ -2087,9 +2140,11 @@ class _ActivityPageButton extends StatelessWidget {
           style: OutlinedButton.styleFrom(
             padding: EdgeInsets.zero,
             minimumSize: Size.zero,
-            backgroundColor: active ? AppColors.csunRed : Colors.white,
-            foregroundColor: active ? Colors.white : AppColors.ink,
-            side: const BorderSide(color: AppColors.border),
+            backgroundColor: active
+                ? AppColors.csunRed
+                : AppPalette.of(context).surface,
+            foregroundColor: active ? Colors.white : AppPalette.of(context).ink,
+            side: BorderSide(color: AppPalette.of(context).border),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(5),
             ),

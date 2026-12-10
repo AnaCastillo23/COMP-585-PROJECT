@@ -7,8 +7,8 @@ import {
   initializeTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
-  collection, deleteDoc, doc, documentId, endBefore, getCountFromServer,
-  getDoc, getDocs, orderBy, query, serverTimestamp, Timestamp, where, writeBatch,
+  collection, deleteDoc, deleteField, doc, documentId, endBefore, getCountFromServer,
+  getDoc, getDocs, orderBy, query, serverTimestamp, Timestamp, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 
 // No production config, no external host, and no clearing the demo database.
@@ -60,7 +60,7 @@ async function fixture() {
     await batch.commit();
   });
   return {
-    item, a, b, first, second,
+    item, a, b, first, second, staffUid,
     student: env.authenticatedContext(a).firestore(),
     other: env.authenticatedContext(b).firestore(),
     staff: env.authenticatedContext(staffUid).firestore(),
@@ -170,4 +170,58 @@ test('student queue position uses anonymous tickets; staff can offer a pickup', 
   assert.equal((await getDoc(wait(staff, item, a))).exists(), false);
   assert.equal((await getDoc(hold(student, first))).data().studentUid, a);
   assert.equal((await assertSucceeds(ahead())).data().count + 1, 1);
+});
+
+test('students and staff can edit their own appearance, name, photo, and tutorial', async () => {
+  const { a, student, staff, staffUid } = await fixture();
+  const studentProfile = doc(student, 'users', a);
+  const staffProfile = doc(staff, 'users', staffUid); // No studentId.
+  await assertSucceeds(updateDoc(studentProfile, {
+    name: 'New student name', profilePhoto: 'eA==', appearance: 'dark', tutorialVersion: 2,
+  }));
+  await assertSucceeds(updateDoc(staffProfile, { name: 'Updated staff name', appearance: 'light' }));
+  await assertSucceeds(updateDoc(studentProfile, { profilePhoto: deleteField() }));
+  assert.equal((await getDoc(studentProfile)).data().profilePhoto, undefined);
+  await assertFails(updateDoc(doc(staff, 'users', a), { appearance: 'light' }));
+  await assertFails(updateDoc(doc(student, 'users', staffUid), { name: 'Another name' }));
+});
+
+test('profile updates cannot modify identity or accept malformed settings', async () => {
+  const { a, student, staff, staffUid } = await fixture();
+  const profile = doc(student, 'users', a);
+  await assertFails(updateDoc(profile, { role: 'staff' }));
+  await assertFails(updateDoc(profile, { studentId: '100000001' }));
+  await assertFails(updateDoc(profile, { email: 'wrong@example.test' }));
+  await assertFails(updateDoc(doc(staff, 'users', staffUid), { role: 'student' }));
+  await assertFails(updateDoc(profile, { appearance: 'sepia' }));
+  await assertFails(updateDoc(profile, { name: '   ' }));
+  await assertFails(updateDoc(profile, { name: 'x'.repeat(81) }));
+  await assertFails(updateDoc(profile, { profilePhoto: 'x'.repeat(81921) }));
+  await assertFails(updateDoc(profile, { profilePhoto: 42 }));
+});
+
+test('only the account owner can move their notification read timestamp forward', async () => {
+  const { a, student, other } = await fixture();
+  const profile = doc(student, 'users', a);
+  const past = Timestamp.fromMillis(Date.now() - 5000);
+  await assertSucceeds(updateDoc(profile, { notificationsSeenThrough: past }));
+  await assertSucceeds(updateDoc(profile, { notificationsSeenThrough: serverTimestamp() }));
+  await assertFails(updateDoc(profile, { notificationsSeenThrough: past }));
+  await assertFails(updateDoc(profile, {
+    notificationsSeenThrough: Timestamp.fromMillis(Date.now() + 60_000),
+  }));
+  await assertFails(updateDoc(doc(other, 'users', a), { notificationsSeenThrough: serverTimestamp() }));
+});
+
+test('a normal new student registration can still claim a unique student ID', async () => {
+  const uid = `signup-${Date.now().toString(36)}`;
+  const db = env.authenticatedContext(uid).firestore();
+  const registration = writeBatch(db);
+  registration.set(doc(db, 'studentIds', '100000789'), { uid });
+  registration.set(doc(db, 'users', uid), {
+    role: 'student', name: 'New Matador', email: 'new@example.test',
+    studentId: '100000789', createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(registration.commit());
+  assert.equal((await getDoc(doc(db, 'users', uid))).data().role, 'student');
 });

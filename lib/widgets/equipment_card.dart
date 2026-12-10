@@ -26,12 +26,12 @@ class EquipmentCard extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
-      color: isFeatured ? const Color(0xFFFCFCFD) : null,
+      color: isFeatured ? AppPalette.of(context).panel : null,
       elevation: isFeatured ? 2 : 1,
       shadowColor: Colors.black.withValues(alpha: isFeatured ? 0.1 : 0.12),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: AppColors.border),
+        side: BorderSide(color: AppPalette.of(context).border),
       ),
       child: InkWell(
         onTap: () => EquipmentDetailsDialog.show(context, equipment),
@@ -64,8 +64,8 @@ class EquipmentCard extends StatelessWidget {
                   children: [
                     Text(
                       equipment.category.toUpperCase(),
-                      style: const TextStyle(
-                        color: AppColors.csunRed,
+                      style: TextStyle(
+                        color: AppPalette.of(context).accent,
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 0.7,
@@ -83,8 +83,8 @@ class EquipmentCard extends StatelessWidget {
                       equipment.description,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppColors.muted,
+                      style: TextStyle(
+                        color: AppPalette.of(context).muted,
                         fontSize: 13,
                       ),
                     ),
@@ -96,7 +96,7 @@ class EquipmentCard extends StatelessWidget {
                           height: 8,
                           decoration: BoxDecoration(
                             color: available
-                                ? AppColors.success
+                                ? AppPalette.of(context).success
                                 : AppColors.csunRed,
                             shape: BoxShape.circle,
                           ),

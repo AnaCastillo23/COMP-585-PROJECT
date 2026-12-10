@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/theme/app_theme.dart';
 import '../models/equipment.dart';
 
 class EquipmentImage extends StatelessWidget {
@@ -15,11 +16,15 @@ class EquipmentImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget placeholder() => ColoredBox(
-          color: const Color(0xFFF1F3F6),
-          child: Center(
-            child: Icon(equipment.icon, size: 40, color: Colors.black38),
-          ),
-        );
+      color: AppPalette.of(context).neutral(Color(0xFFF1F3F6)),
+      child: Center(
+        child: Icon(
+          equipment.icon,
+          size: 40,
+          color: AppPalette.of(context).muted,
+        ),
+      ),
+    );
 
     final bytes = equipment.imageBytes;
     if (bytes == null) return placeholder();

@@ -200,7 +200,6 @@ class _TutorialDemoScreenState extends State<TutorialDemoScreen> {
         studentUid: _studentUid,
         loanStream: Stream.value(mockLoans),
         reservationService: _service,
-        checkFirstLoginTutorial: false,
         onBrowseAll: () => _selectTab(1),
       ),
       1 => EquipmentCatalogScreen(
@@ -238,11 +237,11 @@ class _TutorialDemoScreenState extends State<TutorialDemoScreen> {
             width: double.infinity,
             color: const Color(0xFFFFF1F2),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: const Text(
+            child: Text(
               'Practice mode: nothing you do here is real.',
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: AppColors.csunRed,
+                color: AppPalette.of(context).accent,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -415,7 +414,7 @@ class _StepPanel extends StatelessWidget {
     final doneMessage = step.doneMessage;
 
     return Material(
-      color: Colors.white,
+      color: AppPalette.of(context).surface,
       elevation: 8,
       child: Center(
         // Without heightFactor, Center stretches to the full screen height
@@ -431,23 +430,25 @@ class _StepPanel extends StatelessWidget {
               children: [
                 Text(
                   'Step $stepNumber of $stepCount',
-                  style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                  style: TextStyle(
+                    color: AppPalette.of(context).muted,
+                    fontSize: 12,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   step.title,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 6),
                 if (goalDone && doneMessage != null)
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.check_circle,
-                        color: AppColors.success,
+                        color: AppPalette.of(context).success,
                         size: 20,
                       ),
                       const SizedBox(width: 8),

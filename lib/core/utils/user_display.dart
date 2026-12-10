@@ -5,8 +5,8 @@ String initialsFor(String name) {
       .where((p) => p.isNotEmpty)
       .toList();
   if (parts.isEmpty) return '?';
-  if (parts.length == 1) return parts.first[0].toUpperCase();
-  return (parts.first[0] + parts.last[0]).toUpperCase();
+  if (parts.length == 1) return _initial(parts.first);
+  return _initial(parts.first) + _initial(parts.last);
 }
 
 /// "Mehrdad Rakhshieh" -> "Mehrdad R."
@@ -18,5 +18,8 @@ String shortName(String name) {
       .toList();
   if (parts.isEmpty) return 'User';
   if (parts.length == 1) return parts.first;
-  return '${parts.first} ${parts.last[0].toUpperCase()}.';
+  return '${parts.first} ${_initial(parts.last)}.';
 }
+
+String _initial(String word) =>
+    String.fromCharCode(word.runes.first).toUpperCase();

@@ -99,10 +99,8 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
     if (done == true && mounted) _showMessage('Checkout created');
   }
 
-  Future<void> _quickReturn() => showQuickReturnFlow(
-    context: context,
-    loans: _loans,
-  );
+  Future<void> _quickReturn() =>
+      showQuickReturnFlow(context: context, loans: _loans);
 
   @override
   Widget build(BuildContext context) {
@@ -147,7 +145,7 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
                 Text(
                   '${all.length} active loan${all.length == 1 ? '' : 's'}'
                   '${overdueCount > 0 ? ' • $overdueCount overdue' : ''}',
-                  style: const TextStyle(color: AppColors.muted),
+                  style: TextStyle(color: AppPalette.of(context).muted),
                 ),
                 const SizedBox(height: 22),
                 Wrap(
@@ -215,8 +213,8 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
                   children: [
                     Text(
                       'Showing ${pageItems.length} of ${filtered.length} loans',
-                      style: const TextStyle(
-                        color: AppColors.muted,
+                      style: TextStyle(
+                        color: AppPalette.of(context).muted,
                         fontSize: 12,
                       ),
                     ),
@@ -305,8 +303,8 @@ class _CheckoutFilters extends StatelessWidget {
     final clear = TextButton(
       onPressed: onClear,
       style: TextButton.styleFrom(
-        foregroundColor: AppColors.softActionForeground,
-        backgroundColor: AppColors.softActionBackground,
+        foregroundColor: AppPalette.of(context).softActionForeground,
+        backgroundColor: AppPalette.of(context).softActionBackground,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         shape: const StadiumBorder(),
       ),
@@ -316,8 +314,8 @@ class _CheckoutFilters extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.border),
+        color: AppPalette.of(context).surface,
+        border: Border.all(color: AppPalette.of(context).border),
         borderRadius: BorderRadius.circular(9),
       ),
       child: LayoutBuilder(
@@ -360,20 +358,20 @@ class _CheckoutTable extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.border),
+        color: AppPalette.of(context).surface,
+        border: Border.all(color: AppPalette.of(context).border),
         borderRadius: BorderRadius.circular(9),
       ),
       child: Column(
         children: [
           if (isWide) const _CheckoutHeader(),
-          if (isWide) const Divider(height: 1, color: AppColors.border),
+          if (isWide) Divider(height: 1, color: AppPalette.of(context).border),
           for (var i = 0; i < loans.length; i++) ...[
             isWide
                 ? _CheckoutWideRow(loan: loans[i])
                 : _CheckoutCompactRow(loan: loans[i]),
             if (i != loans.length - 1)
-              const Divider(height: 1, color: AppColors.border),
+              Divider(height: 1, color: AppPalette.of(context).border),
           ],
         ],
       ),
@@ -409,8 +407,8 @@ class _HeaderLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       label,
-      style: const TextStyle(
-        color: AppColors.muted,
+      style: TextStyle(
+        color: AppPalette.of(context).muted,
         fontSize: 10,
         fontWeight: FontWeight.w700,
         letterSpacing: 0.3,
@@ -434,8 +432,8 @@ class _TwoLine extends StatelessWidget {
         Text(
           title,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            color: AppColors.ink,
+          style: TextStyle(
+            color: AppPalette.of(context).ink,
             fontSize: 13,
             fontWeight: FontWeight.w700,
           ),
@@ -444,7 +442,7 @@ class _TwoLine extends StatelessWidget {
         Text(
           subtitle,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: AppColors.muted, fontSize: 11),
+          style: TextStyle(color: AppPalette.of(context).muted, fontSize: 11),
         ),
       ],
     );
@@ -495,7 +493,10 @@ class _CheckoutWideRow extends StatelessWidget {
               flex: 2,
               child: Text(
                 _formatDate(loan.dueAt),
-                style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                style: TextStyle(
+                  color: AppPalette.of(context).muted,
+                  fontSize: 12,
+                ),
               ),
             ),
             Expanded(
@@ -536,7 +537,10 @@ class _CheckoutCompactRow extends StatelessWidget {
               Expanded(
                 child: Text(
                   'Due ${_formatDate(loan.dueAt)}',
-                  style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                  style: TextStyle(
+                    color: AppPalette.of(context).muted,
+                    fontSize: 12,
+                  ),
                 ),
               ),
             ],
@@ -603,9 +607,11 @@ class _PageButton extends StatelessWidget {
           style: OutlinedButton.styleFrom(
             padding: EdgeInsets.zero,
             minimumSize: Size.zero,
-            backgroundColor: active ? AppColors.csunRed : Colors.white,
-            foregroundColor: active ? Colors.white : AppColors.ink,
-            side: const BorderSide(color: AppColors.border),
+            backgroundColor: active
+                ? AppColors.csunRed
+                : AppPalette.of(context).surface,
+            foregroundColor: active ? Colors.white : AppPalette.of(context).ink,
+            side: BorderSide(color: AppPalette.of(context).border),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(5),
             ),
@@ -634,16 +640,16 @@ class _EmptyState extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.border),
+        color: AppPalette.of(context).surface,
+        border: Border.all(color: AppPalette.of(context).border),
         borderRadius: BorderRadius.circular(9),
       ),
       child: Column(
         children: [
-          const Icon(
+          Icon(
             Icons.assignment_return_outlined,
             size: 44,
-            color: AppColors.muted,
+            color: AppPalette.of(context).muted,
           ),
           const SizedBox(height: 12),
           Text(
@@ -651,9 +657,9 @@ class _EmptyState extends StatelessWidget {
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Start a checkout to see active loans here.',
-            style: TextStyle(color: AppColors.muted),
+            style: TextStyle(color: AppPalette.of(context).muted),
             textAlign: TextAlign.center,
           ),
         ],

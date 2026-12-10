@@ -4,6 +4,8 @@
 <dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan student and equipment QR codes during staff checkout or return.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Choose a picture for your equipment checkout profile.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

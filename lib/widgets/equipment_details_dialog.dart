@@ -39,7 +39,7 @@ class _EquipmentDetailsDialogState extends State<EquipmentDetailsDialog> {
         : [equipment.imageBytes!];
 
     return AlertDialog(
-      backgroundColor: Colors.white,
+      backgroundColor: AppPalette.of(context).surface,
       surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
       content: SizedBox(
@@ -58,13 +58,14 @@ class _EquipmentDetailsDialogState extends State<EquipmentDetailsDialog> {
                     children: [
                       Positioned.fill(
                         child: ColoredBox(
-                          color: const Color(0xFFF1F3F6),
+                          color: AppPalette.of(context)
+                              .neutral(Color(0xFFF1F3F6)),
                           child: images.isEmpty
                               ? Center(
                                   child: Icon(
                                     equipment.icon,
                                     size: 56,
-                                    color: Colors.black38,
+                                    color: AppPalette.of(context).muted,
                                   ),
                                 )
                               : PageView.builder(
@@ -85,7 +86,7 @@ class _EquipmentDetailsDialogState extends State<EquipmentDetailsDialog> {
                                       child: Icon(
                                         equipment.icon,
                                         size: 56,
-                                        color: Colors.black38,
+                                        color: AppPalette.of(context).muted,
                                       ),
                                     ),
                                   ),
@@ -112,7 +113,7 @@ class _EquipmentDetailsDialogState extends State<EquipmentDetailsDialog> {
                                 backgroundColor: Colors.white.withValues(
                                   alpha: 0.9,
                                 ),
-                                foregroundColor: AppColors.ink,
+                                foregroundColor: AppPalette.of(context).ink,
                                 minimumSize: const Size(40, 40),
                                 padding: EdgeInsets.zero,
                               ),
@@ -139,7 +140,7 @@ class _EquipmentDetailsDialogState extends State<EquipmentDetailsDialog> {
                                 backgroundColor: Colors.white.withValues(
                                   alpha: 0.9,
                                 ),
-                                foregroundColor: AppColors.ink,
+                                foregroundColor: AppPalette.of(context).ink,
                                 minimumSize: const Size(40, 40),
                                 padding: EdgeInsets.zero,
                               ),
@@ -180,8 +181,8 @@ class _EquipmentDetailsDialogState extends State<EquipmentDetailsDialog> {
               const SizedBox(height: 6),
               Text(
                 equipment.category,
-                style: const TextStyle(
-                  color: AppColors.csunRed,
+                style: TextStyle(
+                  color: AppPalette.of(context).accent,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -195,8 +196,8 @@ class _EquipmentDetailsDialogState extends State<EquipmentDetailsDialog> {
                     ? '${equipment.availableUnits} of ${equipment.totalUnits} '
                           'units available'
                     : 'Currently unavailable',
-                style: const TextStyle(
-                  color: AppColors.muted,
+                style: TextStyle(
+                  color: AppPalette.of(context).muted,
                   fontWeight: FontWeight.w600,
                 ),
               ),

@@ -119,7 +119,7 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          backgroundColor: const Color(0xFFFCFCFD),
+          backgroundColor: AppPalette.of(context).panel,
           elevation: 2,
           shadowColor: Colors.black.withValues(alpha: 0.1),
           title: Text(reservation.equipmentName),
@@ -166,7 +166,7 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          backgroundColor: const Color(0xFFFCFCFD),
+          backgroundColor: AppPalette.of(context).panel,
           elevation: 2,
           shadowColor: Colors.black.withValues(alpha: 0.1),
           title: Text(entry.equipmentName),
@@ -256,11 +256,11 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
               const SizedBox(height: 6),
-              const Text(
+              Text(
                 'Checked-out items have a fixed 14-day rental period. '
                 'Reservations expire if not picked up within one day. '
                 'Waitlisted items show your current queue position.',
-                style: TextStyle(color: AppColors.muted),
+                style: TextStyle(color: AppPalette.of(context).muted),
               ),
               const SizedBox(height: 24),
               Text(
@@ -280,11 +280,11 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
                   child: Center(child: CircularProgressIndicator()),
                 )
               else if (activeLoans.isEmpty)
-                const _MessageCard(
+                _MessageCard(
                   icon: Icons.inventory_2_outlined,
                   message:
                       'You do not currently have any checked-out equipment.',
-                  color: AppColors.muted,
+                  color: AppPalette.of(context).muted,
                 )
               else
                 for (final loan in activeLoans) ...[
@@ -306,10 +306,10 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
                   color: AppColors.csunRed,
                 )
               else if (pendingReservations.isEmpty)
-                const _MessageCard(
+                _MessageCard(
                   icon: Icons.event_available_outlined,
                   message: 'You do not have any equipment waiting for pickup.',
-                  color: AppColors.muted,
+                  color: AppPalette.of(context).muted,
                 )
               else
                 for (final reservation in pendingReservations) ...[
@@ -331,10 +331,10 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
                   color: AppColors.csunRed,
                 )
               else if (sortedWaitlistEntries.isEmpty)
-                const _MessageCard(
+                _MessageCard(
                   icon: Icons.format_list_numbered,
                   message: 'You are not currently on any equipment waitlists.',
-                  color: AppColors.muted,
+                  color: AppPalette.of(context).muted,
                 )
               else
                 for (final entry in sortedWaitlistEntries) ...[
@@ -352,10 +352,10 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
                 ),
                 const SizedBox(height: 12),
                 if (returnedLoans.isEmpty)
-                  const _MessageCard(
+                  _MessageCard(
                     icon: Icons.history,
                     message: 'You do not have any returned loans yet.',
-                    color: AppColors.muted,
+                    color: AppPalette.of(context).muted,
                   )
                 else
                   for (final loan in returnedLoans) ...[
@@ -382,14 +382,16 @@ class _ReservationCard extends StatelessWidget {
     final currentTime = DateTime.now();
     final expired = reservation.isExpiredAt(currentTime);
     final remaining = reservation.pickupTimeRemainingAt(currentTime);
-    final accent = expired ? AppColors.csunRed : AppColors.warning;
+    final accent = expired
+        ? AppPalette.of(context).accent
+        : AppPalette.of(context).warning;
 
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppPalette.of(context).surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: AppPalette.of(context).border),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -405,7 +407,10 @@ class _ReservationCard extends StatelessWidget {
               const SizedBox(height: 5),
               Text(
                 reservation.id,
-                style: const TextStyle(color: AppColors.muted, fontSize: 13),
+                style: TextStyle(
+                  color: AppPalette.of(context).muted,
+                  fontSize: 13,
+                ),
               ),
               const SizedBox(height: 12),
               Container(
@@ -479,9 +484,9 @@ class _WaitlistCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppPalette.of(context).surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: AppPalette.of(context).border),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -497,7 +502,10 @@ class _WaitlistCard extends StatelessWidget {
               const SizedBox(height: 5),
               Text(
                 entry.id,
-                style: const TextStyle(color: AppColors.muted, fontSize: 13),
+                style: TextStyle(
+                  color: AppPalette.of(context).muted,
+                  fontSize: 13,
+                ),
               ),
               const SizedBox(height: 12),
               Container(
@@ -570,9 +578,9 @@ class _LoanCard extends StatelessWidget {
         .ceil();
     final accent = isActive
         ? loan.isOverdue || remainingDays <= 5
-              ? AppColors.csunRed
-              : AppColors.success
-        : AppColors.muted;
+              ? AppPalette.of(context).accent
+              : AppPalette.of(context).success
+        : AppPalette.of(context).muted;
     final status = isActive
         ? loan.isOverdue
               ? 'Return overdue'
@@ -582,9 +590,9 @@ class _LoanCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppPalette.of(context).surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: AppPalette.of(context).border),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -600,7 +608,10 @@ class _LoanCard extends StatelessWidget {
               const SizedBox(height: 5),
               Text(
                 '${loan.unitId}  •  Checked out ${_formatDate(loan.checkedOutAt)}',
-                style: const TextStyle(color: AppColors.muted, fontSize: 13),
+                style: TextStyle(
+                  color: AppPalette.of(context).muted,
+                  fontSize: 13,
+                ),
               ),
               const SizedBox(height: 12),
               Container(
@@ -671,9 +682,9 @@ class _MessageCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppPalette.of(context).surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: AppPalette.of(context).border),
       ),
       child: Row(
         children: [
@@ -682,7 +693,7 @@ class _MessageCard extends StatelessWidget {
           Expanded(
             child: Text(
               message,
-              style: const TextStyle(color: AppColors.muted),
+              style: TextStyle(color: AppPalette.of(context).muted),
             ),
           ),
         ],

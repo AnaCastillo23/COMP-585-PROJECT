@@ -67,20 +67,47 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
+      function validProfileChange() {
+        let next = request.resource.data;
+        let changed = next.diff(resource.data).affectedKeys();
+        let priorRead = resource.data.get('notificationsSeenThrough', null);
+        return changed.hasOnly([
+            'name', 'profilePhoto', 'appearance', 'hasSeenTutorial',
+            'tutorialVersion', 'notificationsSeenThrough'
+          ])
+          && (!changed.hasAny(['name']) || (next.name is string
+            && next.name.size() <= 80 && next.name.matches('.*\\S.*')))
+          && (!changed.hasAny(['profilePhoto']) || (!('profilePhoto' in next)
+            || (next.profilePhoto is string
+              && next.profilePhoto.size() > 0 && next.profilePhoto.size() <= 81920)))
+          && (!changed.hasAny(['appearance']) || next.appearance in ['system', 'light', 'dark'])
+          && (!changed.hasAny(['hasSeenTutorial']) || next.hasSeenTutorial is bool)
+          && (!changed.hasAny(['tutorialVersion']) || (next.tutorialVersion is int
+            && next.tutorialVersion >= 1 && next.tutorialVersion <= 1000))
+          && (!changed.hasAny(['notificationsSeenThrough']) || (
+            next.notificationsSeenThrough is timestamp
+            && next.notificationsSeenThrough <= request.time
+            && (!(priorRead is timestamp) || next.notificationsSeenThrough >= priorRead)
+          ));
+      }
+
       // Users read their own profile; staff can look up any student.
       allow read: if isSignedIn() && (request.auth.uid == userId || isStaff());
 
       allow create: if isSignedIn()
         && request.auth.uid == userId
         && request.resource.data.role == 'student'
+        && !request.resource.data.keys().hasAny([
+             'profilePhoto', 'appearance', 'tutorialVersion', 'notificationsSeenThrough'
+           ])
         && request.resource.data.studentId.matches('[0-9]{9}')
         && getAfter(/databases/$(database)/documents/studentIds/$(request.resource.data.studentId)).data.uid == userId;
 
-      // Users can't change their own role or ID after signup.
+      // Account data is immutable; users may edit only presentation/preferences.
+      // A staff profile does not need a studentId to make these changes.
       allow update: if isSignedIn()
         && request.auth.uid == userId
-        && request.resource.data.role == resource.data.role
-        && request.resource.data.studentId == resource.data.studentId;
+        && validProfileChange();
 
       allow delete: if false;
     }

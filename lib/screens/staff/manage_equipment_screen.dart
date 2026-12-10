@@ -116,7 +116,7 @@ class _ManageEquipmentScreenState extends State<ManageEquipmentScreen> {
     return showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        backgroundColor: const Color(0xFFFFFEFC),
+        backgroundColor: AppPalette.of(context).panel,
         insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
         content: SizedBox(
           width: 620,
@@ -132,8 +132,8 @@ class _ManageEquipmentScreenState extends State<ManageEquipmentScreen> {
                     Expanded(
                       child: Text(
                         item.name,
-                        style: const TextStyle(
-                          color: AppColors.ink,
+                        style: TextStyle(
+                          color: AppPalette.of(context).ink,
                           fontSize: 20,
                           fontWeight: FontWeight.w700,
                         ),
@@ -159,15 +159,15 @@ class _ManageEquipmentScreenState extends State<ManageEquipmentScreen> {
                   const SizedBox(height: 8),
                   Text(
                     item.description,
-                    style: const TextStyle(color: AppColors.muted),
+                    style: TextStyle(color: AppPalette.of(context).muted),
                   ),
                 ],
                 const SizedBox(height: 12),
                 Text(
                   '${item.category} • ${item.totalUnits} '
                   'unit${item.totalUnits == 1 ? '' : 's'}',
-                  style: const TextStyle(
-                    color: AppColors.muted,
+                  style: TextStyle(
+                    color: AppPalette.of(context).muted,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
@@ -179,9 +179,9 @@ class _ManageEquipmentScreenState extends State<ManageEquipmentScreen> {
                 ),
                 const SizedBox(height: 6),
                 if (item.units.isEmpty)
-                  const Text(
+                  Text(
                     'This item has no units.',
-                    style: TextStyle(color: AppColors.muted),
+                    style: TextStyle(color: AppPalette.of(context).muted),
                   )
                 else
                   SizedBox(
@@ -196,9 +196,14 @@ class _ManageEquipmentScreenState extends State<ManageEquipmentScreen> {
           TextButton(
             onPressed: () {
               Navigator.of(dialogContext).pop();
-              navigator.push(MaterialPageRoute<void>(builder: (_) =>
-                EquipmentDetailScreen(equipment: item, equipmentService: _service),
-              ));
+              navigator.push(
+                MaterialPageRoute<void>(
+                  builder: (_) => EquipmentDetailScreen(
+                    equipment: item,
+                    equipmentService: _service,
+                  ),
+                ),
+              );
             },
             child: const Text('Waitlist & care guide'),
           ),
@@ -216,7 +221,7 @@ class _ManageEquipmentScreenState extends State<ManageEquipmentScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('Delete ${item.name}?'),
-        backgroundColor: Colors.white,
+        backgroundColor: AppPalette.of(context).surface,
         surfaceTintColor: Colors.transparent,
         content: Text(
           'This removes the item and its ${item.totalUnits} '
@@ -303,10 +308,10 @@ class _ManageEquipmentScreenState extends State<ManageEquipmentScreen> {
                   style: Theme.of(context).textTheme.headlineMedium,
                 ),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'Every unit has its own ID. Open an item to see and '
                   'manage its units.',
-                  style: TextStyle(color: AppColors.muted),
+                  style: TextStyle(color: AppPalette.of(context).muted),
                 ),
                 const SizedBox(height: 22),
 
@@ -382,7 +387,10 @@ class _ManageEquipmentScreenState extends State<ManageEquipmentScreen> {
                 Text(
                   'Showing ${pageItems.length} of ${filtered.length} items'
                   '${filtered.length != all.length ? ' (${all.length} total)' : ''}',
-                  style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                  style: TextStyle(
+                    color: AppPalette.of(context).muted,
+                    fontSize: 12,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Align(
@@ -471,8 +479,8 @@ class _InventoryFilters extends StatelessWidget {
     final clearButton = TextButton(
       onPressed: onClear,
       style: TextButton.styleFrom(
-        foregroundColor: AppColors.softActionForeground,
-        backgroundColor: AppColors.softActionBackground,
+        foregroundColor: AppPalette.of(context).softActionForeground,
+        backgroundColor: AppPalette.of(context).softActionBackground,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         shape: const StadiumBorder(),
       ),
@@ -482,8 +490,8 @@ class _InventoryFilters extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.border),
+        color: AppPalette.of(context).surface,
+        border: Border.all(color: AppPalette.of(context).border),
         borderRadius: BorderRadius.circular(9),
       ),
       child: LayoutBuilder(
@@ -597,7 +605,7 @@ class _InventoryTable extends StatelessWidget {
                 onDelete: () => onDelete(item),
               ),
             )
-            ..add(const Divider(height: 1, color: AppColors.border));
+            ..add(Divider(height: 1, color: AppPalette.of(context).border));
         }
       }
       if (rows.isNotEmpty) rows.removeLast();
@@ -615,22 +623,22 @@ class _InventoryTable extends StatelessWidget {
               onItemNameTap: () => onItemNameTap(items[i]),
             ),
           )
-          ..add(const Divider(height: 1, color: AppColors.border));
+          ..add(Divider(height: 1, color: AppPalette.of(context).border));
       }
       if (rows.isNotEmpty) rows.removeLast();
     }
 
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.border),
+        color: AppPalette.of(context).surface,
+        border: Border.all(color: AppPalette.of(context).border),
         borderRadius: BorderRadius.circular(9),
       ),
       child: Column(
         children: [
           if (isWide && unitIdQuery == null) const _InventoryHeader(),
           if (isWide && unitIdQuery == null)
-            const Divider(height: 1, color: AppColors.border),
+            Divider(height: 1, color: AppPalette.of(context).border),
           ...rows,
         ],
       ),
@@ -669,8 +677,8 @@ class _HeaderLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       label,
-      style: const TextStyle(
-        color: AppColors.muted,
+      style: TextStyle(
+        color: AppPalette.of(context).muted,
         fontSize: 10,
         fontWeight: FontWeight.w700,
         letterSpacing: 0.3,
@@ -712,12 +720,12 @@ class _UnitSearchRow extends StatelessWidget {
                 child: Text(
                   item.name,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.ink,
+                  style: TextStyle(
+                    color: AppPalette.of(context).ink,
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
                     decoration: TextDecoration.underline,
-                    decorationColor: AppColors.muted,
+                    decorationColor: AppPalette.of(context).muted,
                   ),
                 ),
               ),
@@ -729,8 +737,8 @@ class _UnitSearchRow extends StatelessWidget {
               children: [
                 Text(
                   unit.id,
-                  style: const TextStyle(
-                    color: AppColors.ink,
+                  style: TextStyle(
+                    color: AppPalette.of(context).ink,
                     fontFamily: 'monospace',
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -804,9 +812,9 @@ class _InventoryRow extends StatelessWidget {
         : '${_count(EquipmentStatus.available)} of ${units.length} available';
 
     final statusArea = units.isEmpty
-        ? const Text(
+        ? Text(
             'No units',
-            style: TextStyle(color: AppColors.muted, fontSize: 12),
+            style: TextStyle(color: AppPalette.of(context).muted, fontSize: 12),
           )
         : Wrap(spacing: 6, runSpacing: 4, children: _statusPills());
     if (unitIdQuery != null) {
@@ -821,8 +829,8 @@ class _InventoryRow extends StatelessWidget {
               child: Text(
                 item.name,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: AppColors.ink,
+                style: TextStyle(
+                  color: AppPalette.of(context).ink,
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
                 ),
@@ -840,8 +848,8 @@ class _InventoryRow extends StatelessWidget {
                       children: [
                         Text(
                           unit.id,
-                          style: const TextStyle(
-                            color: AppColors.ink,
+                          style: TextStyle(
+                            color: AppPalette.of(context).ink,
                             fontFamily: 'monospace',
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -880,8 +888,9 @@ class _InventoryRow extends StatelessWidget {
                     alignment: Alignment.centerLeft,
                     child: _Pill(
                       label: item.category,
-                      foreground: AppColors.muted,
-                      background: const Color(0xFFE9EDF2),
+                      foreground: AppPalette.of(context).muted,
+                      background: AppPalette.of(context)
+                          .neutral(Color(0xFFE9EDF2)),
                     ),
                   ),
                 ),
@@ -889,8 +898,8 @@ class _InventoryRow extends StatelessWidget {
                   flex: 2,
                   child: Text(
                     availableText,
-                    style: const TextStyle(
-                      color: AppColors.muted,
+                    style: TextStyle(
+                      color: AppPalette.of(context).muted,
                       fontSize: 12,
                     ),
                   ),
@@ -915,14 +924,15 @@ class _InventoryRow extends StatelessWidget {
                   children: [
                     _Pill(
                       label: item.category,
-                      foreground: AppColors.muted,
-                      background: const Color(0xFFE9EDF2),
+                      foreground: AppPalette.of(context).muted,
+                      background: AppPalette.of(context)
+                          .neutral(Color(0xFFE9EDF2)),
                     ),
                     const SizedBox(width: 8),
                     Text(
                       availableText,
-                      style: const TextStyle(
-                        color: AppColors.muted,
+                      style: TextStyle(
+                        color: AppPalette.of(context).muted,
                         fontSize: 12,
                       ),
                     ),
@@ -1050,9 +1060,13 @@ class _ItemDetailsCarouselState extends State<_ItemDetailsCarousel> {
     final pages = images.isEmpty
         ? <Widget>[
             ColoredBox(
-              color: const Color(0xFFF1F3F6),
+              color: AppPalette.of(context).neutral(Color(0xFFF1F3F6)),
               child: Center(
-                child: Icon(widget.item.icon, size: 56, color: Colors.black38),
+                child: Icon(
+                  widget.item.icon,
+                  size: 56,
+                  color: AppPalette.of(context).muted,
+                ),
               ),
             ),
           ]
@@ -1065,12 +1079,12 @@ class _ItemDetailsCarouselState extends State<_ItemDetailsCarousel> {
                   alignment: Alignment.center,
                   gaplessPlayback: true,
                   errorBuilder: (_, _, _) => ColoredBox(
-                    color: const Color(0xFFF1F3F6),
+                    color: AppPalette.of(context).neutral(Color(0xFFF1F3F6)),
                     child: Center(
                       child: Icon(
                         widget.item.icon,
                         size: 56,
-                        color: Colors.black38,
+                        color: AppPalette.of(context).muted,
                       ),
                     ),
                   ),
@@ -1087,7 +1101,7 @@ class _ItemDetailsCarouselState extends State<_ItemDetailsCarousel> {
             height: 260,
             width: double.infinity,
             child: ColoredBox(
-              color: const Color(0xFFF1F3F6),
+              color: AppPalette.of(context).neutral(Color(0xFFF1F3F6)),
               child: PageView(
                 key: const Key('item-details-image-carousel'),
                 controller: _controller,
@@ -1206,12 +1220,12 @@ class _ItemSummary extends StatelessWidget {
                   child: Text(
                     item.name,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: AppColors.ink,
+                    style: TextStyle(
+                      color: AppPalette.of(context).ink,
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
                       decoration: TextDecoration.underline,
-                      decorationColor: AppColors.muted,
+                      decorationColor: AppPalette.of(context).muted,
                     ),
                   ),
                 ),
@@ -1222,7 +1236,10 @@ class _ItemSummary extends StatelessWidget {
                   item.description,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: AppColors.muted, fontSize: 11),
+                  style: TextStyle(
+                    color: AppPalette.of(context).muted,
+                    fontSize: 11,
+                  ),
                 ),
               ],
             ],
@@ -1291,9 +1308,11 @@ class _PageButton extends StatelessWidget {
           style: OutlinedButton.styleFrom(
             padding: EdgeInsets.zero,
             minimumSize: Size.zero,
-            backgroundColor: active ? AppColors.csunRed : Colors.white,
-            foregroundColor: active ? Colors.white : AppColors.ink,
-            side: const BorderSide(color: AppColors.border),
+            backgroundColor: active
+                ? AppColors.csunRed
+                : AppPalette.of(context).surface,
+            foregroundColor: active ? Colors.white : AppPalette.of(context).ink,
+            side: BorderSide(color: AppPalette.of(context).border),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(5),
             ),
@@ -1324,16 +1343,16 @@ class _EmptyState extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.border),
+        color: AppPalette.of(context).surface,
+        border: Border.all(color: AppPalette.of(context).border),
         borderRadius: BorderRadius.circular(9),
       ),
       child: Column(
         children: [
-          const Icon(
+          Icon(
             Icons.inventory_2_outlined,
             size: 44,
-            color: AppColors.muted,
+            color: AppPalette.of(context).muted,
           ),
           const SizedBox(height: 12),
           Text(
@@ -1341,9 +1360,9 @@ class _EmptyState extends StatelessWidget {
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Add your first item to start building the inventory.',
-            style: TextStyle(color: AppColors.muted),
+            style: TextStyle(color: AppPalette.of(context).muted),
             textAlign: TextAlign.center,
           ),
         ],
