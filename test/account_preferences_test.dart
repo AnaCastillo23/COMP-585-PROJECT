@@ -9,6 +9,60 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('profile content is centered at desktop width', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Scaffold(
+          body: ProfileScreen(
+            role: UserRole.staff,
+            profile: const AccountProfile(
+              uid: 'staff',
+              name: 'Test Staff',
+              email: 'staff@example.test',
+              loaded: true,
+            ),
+            onSave: ({required name, required replacePhoto, photo}) async {},
+            onReplayTutorial: () {},
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.getCenter(find.byType(Card)).dx, 640);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('settings cards are centered at desktop width', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Scaffold(
+          body: SettingsScreen(
+            profile: const AccountProfile(
+              uid: 'staff',
+              name: 'Test Staff',
+              email: 'staff@example.test',
+              loaded: true,
+            ),
+            role: UserRole.staff,
+            onAppearanceChanged: (_) async {},
+            onReplayTutorial: () {},
+          ),
+        ),
+      ),
+    );
+
+    for (final card in find.byType(Card).evaluate()) {
+      expect(tester.getCenter(find.byWidget(card.widget)).dx, 640);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('staff can edit an existing profile at phone width', (
     tester,
   ) async {
