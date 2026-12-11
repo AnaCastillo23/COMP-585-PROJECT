@@ -52,7 +52,8 @@ class StaffDashboardScreen extends StatelessWidget {
             style: TextStyle(color: AppPalette.of(context).muted),
           ),
           const SizedBox(height: 22),
-          _StatsRow(service: service),
+          _StatsRow(service: service, 
+          reservationService: reservations,),
           if (reservations is FirestoreReservationService)
             WaitlistReadyPanel(
               watch: reservations.watchReadyWaitlistPickups,
@@ -76,9 +77,10 @@ class StaffDashboardScreen extends StatelessWidget {
 
 /// Holds its streams in State so they aren't recreated on every rebuild.
 class _StatsRow extends StatefulWidget {
-  const _StatsRow({required this.service});
+  const _StatsRow({required this.service, required this.reservationService});
 
   final EquipmentService service;
+  final ReservationService reservationService;
 
   @override
   State<_StatsRow> createState() => _StatsRowState();
@@ -90,7 +92,9 @@ class _StatsRowState extends State<_StatsRow> {
   );
   late final Stream<List<Loan>> _loans = LoanService().watchActiveLoans();
 
-  @override
+  late final Stream<List<Reservation>> _reservations = widget.reservationService.watchAllReservations();
+
+ @override
   Widget build(BuildContext context) {
     return StreamBuilder<List<Equipment>>(
       stream: _equipment,
@@ -98,60 +102,75 @@ class _StatsRowState extends State<_StatsRow> {
         return StreamBuilder<List<Loan>>(
           stream: _loans,
           builder: (context, loanSnap) {
-            final items = equipmentSnap.data ?? const <Equipment>[];
+            return StreamBuilder<List<Reservation>>(
+              stream: _reservations,
+              builder: (context, reservationSnap) {
+                final items =
+                    equipmentSnap.data ?? const <Equipment>[];
 
-            final total = items.fold<int>(0, (s, e) => s + e.totalUnits);
-            final available = items.fold<int>(
-              0,
-              (s, e) => s + e.availableUnits,
-            );
-            final maintenance = items.fold<int>(
-              0,
-              (s, e) => s + e.countWithStatus(EquipmentStatus.maintenance),
-            );
-            // final unavailable = items.fold<int>(
-            // 0,
-            //  (s, e) => s + e.countWithStatus(EquipmentStatus.unavailable),
-            //);
+                final total = items.fold<int>(
+                  0,
+                  (sum, item) => sum + item.totalUnits,
+                );
 
-            // Units out on a loan are also "unavailable". Whatever
-            // unavailable units are NOT on a loan show up as Reserved.
-            final reserved = items.fold<int>(
-              0,
-              (s, e) => s + e.countWithStatus(EquipmentStatus.reserved),
-            );
-            final checkedOut = loanSnap.data?.length ?? 0;
+                final available = items.fold<int>(
+                  0,
+                  (sum, item) => sum + item.availableUnits,
+                );
 
-            return Wrap(
-              spacing: 14,
-              runSpacing: 14,
-              children: [
-                _StaffStat(
-                  label: 'Total assets',
-                  value: '$total',
-                  icon: Icons.inventory_2_outlined,
-                ),
-                _StaffStat(
-                  label: 'Available',
-                  value: '$available',
-                  icon: Icons.check_circle_outline,
-                ),
-                _StaffStat(
-                  label: 'Checked out',
-                  value: '$checkedOut',
-                  icon: Icons.logout_outlined,
-                ),
-                _StaffStat(
-                  label: 'Reserved',
-                  value: '$reserved',
-                  icon: Icons.event_outlined,
-                ),
-                _StaffStat(
-                  label: 'In Maintenance',
-                  value: '$maintenance',
-                  icon: Icons.build_outlined,
-                ),
-              ],
+                final maintenance = items.fold<int>(
+                  0,
+                  (sum, item) =>
+                      sum +
+                      item.countWithStatus(EquipmentStatus.maintenance),
+                );
+
+                final now = DateTime.now();
+
+                final reserved = (reservationSnap.data ??
+                        const <Reservation>[])
+                    .where(
+                      (reservation) =>
+                          reservation.status ==
+                              ReservationStatus.pendingPickup &&
+                          !reservation.isExpiredAt(now),
+                    )
+                    .length;
+                    
+                final checkedOut = loanSnap.data?.length ?? 0;
+
+                return Wrap(
+                  spacing: 14,
+                  runSpacing: 14,
+                  children: [
+                    _StaffStat(
+                      label: 'Total assets',
+                      value: '$total',
+                      icon: Icons.inventory_2_outlined,
+                    ),
+                    _StaffStat(
+                      label: 'Available',
+                      value: '$available',
+                      icon: Icons.check_circle_outline,
+                    ),
+                    _StaffStat(
+                      label: 'Checked out',
+                      value: '$checkedOut',
+                      icon: Icons.logout_outlined,
+                    ),
+                    _StaffStat(
+                      label: 'Reserved',
+                      value: '$reserved',
+                      icon: Icons.event_outlined,
+                    ),
+                    _StaffStat(
+                      label: 'In Maintenance',
+                      value: '$maintenance',
+                      icon: Icons.build_outlined,
+                    ),
+                  ],
+                );
+              },
             );
           },
         );

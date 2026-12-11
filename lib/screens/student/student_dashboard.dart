@@ -154,7 +154,14 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
       stream: _loanStream,
       builder: (context, snapshot) {
         final loans = snapshot.data ?? const <Loan>[];
-        final activeLoans = loans.where((loan) => loan.isActive).toList();
+
+        final activeLoans = loans
+            .where(
+              (loan) =>
+                  loan.studentUid == widget.studentUid &&
+                  loan.isActive,
+            )
+            .toList();
         final loanLoading =
             !snapshot.hasData &&
             snapshot.connectionState == ConnectionState.waiting;

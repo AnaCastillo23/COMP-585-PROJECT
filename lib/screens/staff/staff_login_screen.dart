@@ -274,6 +274,7 @@ class _StaffLoginPanel extends StatelessWidget {
                   autofillHints: const [AutofillHints.username],
                   decoration: const InputDecoration(
                     labelText: 'Staff email',
+                    hintText: 'staff@csun.edu',
                     prefixIcon: Icon(Icons.email_outlined),
                   ),
                   validator: (value) {
