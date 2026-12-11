@@ -165,8 +165,7 @@ class LoanService implements StaffLendingService {
         final loans = s.docs.map(Loan.fromDoc).toList()
           ..sort((a, b) => b.checkedOutAt.compareTo(a.checkedOutAt));
         return loans;
-      });
-
+      }); 
   /// Creates the loan and marks the unit unavailable in one transaction, so
   /// two staff members can't check out the same unit.
   @override

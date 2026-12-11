@@ -220,7 +220,6 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
         ),
         2 => MyRentalsScreen(
           studentUid: _uid,
-          loanStream: _studentLoanStream,
           reservationService: FirestoreReservationService.shared,
         ),
         _ => StudentDashboardScreen(

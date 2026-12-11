@@ -7,6 +7,7 @@ import '../../models/loan.dart';
 import '../../models/reservation.dart';
 import '../../models/waitlist_entry.dart';
 import '../../services/reservation_service.dart';
+import '../../services/loan_service.dart';
 
 class MyRentalsScreen extends StatefulWidget {
   const MyRentalsScreen({
@@ -29,7 +30,7 @@ class MyRentalsScreen extends StatefulWidget {
 class _MyRentalsScreenState extends State<MyRentalsScreen> {
   late final ReservationService _reservationService;
   late final Stream<List<Loan>> _loanStream =
-      widget.loanStream ?? const Stream<List<Loan>>.empty();
+    widget.loanStream ?? LoanService().watchStudentLoans(widget.studentUid);
 
   List<Reservation> _reservations = [];
   List<WaitlistEntry> _waitlistEntries = [];
@@ -244,8 +245,8 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
         final activeLoans = loans.where((loan) => loan.isActive).toList()
           ..sort((a, b) => a.dueAt.compareTo(b.dueAt));
         final returnedLoans = loans.where((loan) => !loan.isActive).toList()
-          ..sort((a, b) => b.returnedAt!.compareTo(a.returnedAt!));
-
+          ..sort((a, b) => b.returnedAt!.compareTo(a.returnedAt!)); 
+        
         return SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -269,7 +270,7 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
               ),
               const SizedBox(height: 12),
               if (loanSnapshot.hasError)
-                const _MessageCard(
+                 _MessageCard(
                   icon: Icons.error_outline,
                   message: 'Your loans could not be loaded.',
                   color: AppColors.csunRed,
