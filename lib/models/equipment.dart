@@ -79,7 +79,7 @@ class Equipment {
     'Computers',
   ];
 
-  /// Most units staff can create for one item. test comment here
+  /// Most units staff can create for one item.
   static const int maxUnits = 50;
 
   /// 1 -> EQ-0001
