@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../core/theme/app_theme.dart';
 import '../services/lending_notifications.dart';
 
 typedef LendingFeed = ValueListenable<AsyncSnapshot<List<LendingUpdate>>>;
@@ -36,12 +37,16 @@ class LendingNotificationsPanel extends StatelessWidget {
     required this.feed,
     required this.onSeeMore,
     required this.onOpen,
+    this.onDismiss,
+    this.onClearAll,
     this.isBottomSheet = false,
   });
 
   final LendingFeed feed;
   final VoidCallback onSeeMore;
   final ValueChanged<LendingUpdate> onOpen;
+  final ValueChanged<LendingUpdate>? onDismiss;
+  final VoidCallback? onClearAll;
   final bool isBottomSheet;
 
   @override
@@ -69,15 +74,29 @@ class LendingNotificationsPanel extends StatelessWidget {
                 const SizedBox(height: 8),
                 const Divider(height: 1),
                 Flexible(
-                  child: _UpdatesList(feed: feed, onOpen: onOpen, limit: 3),
+                  child: _UpdatesList(
+                    feed: feed,
+                    onOpen: onOpen,
+                    onDismiss: onDismiss,
+                    limit: 3,
+                  ),
                 ),
                 const Divider(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  child: TextButton(
-                    onPressed: onSeeMore,
-                    child: const Text('See More'),
-                  ),
+                OverflowBar(
+                  alignment: onClearAll == null
+                      ? MainAxisAlignment.center
+                      : MainAxisAlignment.spaceBetween,
+                  overflowAlignment: OverflowBarAlignment.end,
+                  spacing: 8,
+                  overflowSpacing: 4,
+                  children: [
+                    TextButton(
+                      onPressed: onSeeMore,
+                      child: const Text('See More'),
+                    ),
+                    if (onClearAll case final clear?)
+                      _ClearNotificationsButton(feed: feed, onPressed: clear),
+                  ],
                 ),
               ],
             ),
@@ -89,9 +108,16 @@ class LendingNotificationsPanel extends StatelessWidget {
 }
 
 class LendingNotificationHistory extends StatefulWidget {
-  const LendingNotificationHistory({super.key, required this.feed});
+  const LendingNotificationHistory({
+    super.key,
+    required this.feed,
+    this.onDismiss,
+    this.onClearAll,
+  });
 
   final LendingFeed feed;
+  final ValueChanged<LendingUpdate>? onDismiss;
+  final VoidCallback? onClearAll;
 
   @override
   State<LendingNotificationHistory> createState() =>
@@ -175,11 +201,45 @@ class _LendingNotificationHistoryState
                 feed: widget.feed,
                 filter: _matches,
                 onOpen: (update) => Navigator.of(context).pop(update),
+                onDismiss: widget.onDismiss,
               ),
             ),
+            if (widget.onClearAll case final clear?) ...[
+              const Divider(height: 16),
+              Align(
+                alignment: Alignment.centerRight,
+                child: _ClearNotificationsButton(
+                  feed: widget.feed,
+                  onPressed: clear,
+                ),
+              ),
+            ],
           ],
         ),
       ),
+    ),
+  );
+}
+
+class _ClearNotificationsButton extends StatelessWidget {
+  const _ClearNotificationsButton({
+    required this.feed,
+    required this.onPressed,
+  });
+
+  final LendingFeed feed;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: feed,
+    builder: (context, snapshot, _) => FilledButton(
+      style: FilledButton.styleFrom(
+        backgroundColor: AppColors.csunRed,
+        foregroundColor: Colors.white,
+      ),
+      onPressed: snapshot.data?.isNotEmpty == true ? onPressed : null,
+      child: const Text('Clear All'),
     ),
   );
 }
@@ -188,12 +248,14 @@ class _UpdatesList extends StatelessWidget {
   const _UpdatesList({
     required this.feed,
     required this.onOpen,
+    this.onDismiss,
     this.filter,
     this.limit,
   });
 
   final LendingFeed feed;
   final ValueChanged<LendingUpdate> onOpen;
+  final ValueChanged<LendingUpdate>? onDismiss;
   final bool Function(LendingUpdate)? filter;
   final int? limit;
 
@@ -216,7 +278,7 @@ class _UpdatesList extends StatelessWidget {
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Text(
-            filter == null
+            snapshot.data!.isEmpty
                 ? 'No equipment updates right now.'
                 : 'No notifications match your filters.',
           ),
@@ -237,7 +299,9 @@ class _UpdatesList extends StatelessWidget {
             LendingUpdateKind.overdue => Icons.assignment_return_outlined,
             LendingUpdateKind.returned => Icons.assignment_turned_in_outlined,
           };
+          final dismiss = onDismiss;
           return ListTile(
+            key: ValueKey(update.dismissalKey),
             contentPadding: EdgeInsets.zero,
             leading: Icon(icon, color: Theme.of(context).colorScheme.primary),
             title: Text(
@@ -245,7 +309,13 @@ class _UpdatesList extends StatelessWidget {
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
             subtitle: Text('${update.message}\n${update.ageLabel(now)}'),
-            trailing: const Icon(Icons.chevron_right),
+            trailing: dismiss == null
+                ? const Icon(Icons.chevron_right)
+                : IconButton(
+                    tooltip: 'Clear notification',
+                    onPressed: () => dismiss(update),
+                    icon: const Icon(Icons.delete_outline),
+                  ),
             onTap: () => onOpen(update),
           );
         },

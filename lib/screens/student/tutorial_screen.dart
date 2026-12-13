@@ -5,11 +5,12 @@ import '../../core/theme/app_theme.dart';
 import '../../data/mock_data.dart';
 import '../../models/user_role.dart';
 import '../../widgets/equipment_card.dart';
+import '../staff/staff_tutorial_demo_screen.dart';
 import 'tutorial_demo_screen.dart';
 
 const currentTutorialVersion = 2;
 
-/// Students can continue to a mock practice dashboard; staff see a read-only tour.
+/// Both roles can continue from the walkthrough to a local practice session.
 Future<void> showTutorial(
   BuildContext context, {
   UserRole role = UserRole.student,
@@ -20,16 +21,17 @@ Future<void> showTutorial(
       builder: (routeContext) => TutorialScreen(
         role: role,
         onFinished: () => Navigator.of(routeContext).pop(),
-        onTryIt: role == UserRole.staff
-            ? null
-            : () => Navigator.of(routeContext).pushReplacement(
-                MaterialPageRoute<void>(
-                  fullscreenDialog: true,
-                  builder: (demoContext) => TutorialDemoScreen(
-                    onFinished: () => Navigator.of(demoContext).pop(),
-                  ),
-                ),
-              ),
+        onTryIt: () => Navigator.of(routeContext).pushReplacement(
+          MaterialPageRoute<void>(
+            fullscreenDialog: true,
+            builder: (demoContext) {
+              void finish() => Navigator.of(demoContext).pop();
+              return role == UserRole.staff
+                  ? StaffTutorialDemoScreen(onFinished: finish)
+                  : TutorialDemoScreen(onFinished: finish);
+            },
+          ),
+        ),
       ),
     ),
   );
@@ -76,7 +78,8 @@ final _studentSlides = <_TutorialSlide>[
     title: 'Your dashboard',
     body:
         'The dashboard shows how many items are available right now, what you '
-        'have checked out, your reservations, and what is due soon.',
+        'have checked out, your reservations, and what is due soon. '
+        'Select an item in My Equipment to see it in My Rentals.',
     preview: () => const _DashboardPreview(),
   ),
   _TutorialSlide(
@@ -143,7 +146,7 @@ final _studentSlides = <_TutorialSlide>[
   ),
 ];
 
-const _staffSlides = <_TutorialSlide>[
+final _staffSlides = <_TutorialSlide>[
   _TutorialSlide(
     icon: Icons.dashboard_outlined,
     title: 'Staff lending walkthrough',
@@ -151,15 +154,36 @@ const _staffSlides = <_TutorialSlide>[
         'Use Dashboard for quick actions, Inventory for equipment and unit labels, '
         'and Checkouts / Returns for active loans. On a phone, these sections are '
         'in the bottom navigation bar.',
+    preview: () => const _StaffPreview('Quick actions', [
+      (
+        Icons.qr_code_scanner,
+        'Start checkout',
+        'Find a student and select equipment',
+      ),
+      (Icons.assignment_return_outlined, 'Return', 'Find an active checkout'),
+      (
+        Icons.event_outlined,
+        'Reservations',
+        'Complete pickups or cancel holds',
+      ),
+    ]),
   ),
   _TutorialSlide(
     icon: Icons.qr_code_scanner,
-    title: 'Find a student and check out a unit',
+    title: 'Find a student and check out equipment',
     body:
         'Choose Start checkout. Scan the student QR or type their CSUN ID. '
         'Previous borrowers appear as you type; for a new borrower, enter all nine '
-        'digits and choose Find student. Scan the unit QR or choose an eligible unit. '
-        'Verify the student and unit before pressing Confirm checkout.',
+        'digits and choose Find student. Scan or select an eligible unit from each '
+        'category the student needs, then confirm the checkout once.',
+    preview: () => const _StaffPreview('Checkout: Find student', [
+      (Icons.qr_code_scanner, 'Scan student QR', 'Or type the 9-digit CSUN ID'),
+      (
+        Icons.check_box_outlined,
+        'Choose equipment',
+        'Select one unit per category',
+      ),
+    ]),
   ),
   _TutorialSlide(
     icon: Icons.event_available_outlined,
@@ -167,6 +191,13 @@ const _staffSlides = <_TutorialSlide>[
     body:
         'Open Reservations and select the pickup to load the student and held unit. '
         'The hold lasts 24 hours. The two-week loan starts only after you confirm checkout.',
+    preview: () => const _StaffPreview('Upcoming reservations', [
+      (
+        Icons.event_available_outlined,
+        'Practice Camera · EQ-9001',
+        'Pickup deadline shown on the hold',
+      ),
+    ]),
   ),
   _TutorialSlide(
     icon: Icons.assignment_return_outlined,
@@ -175,6 +206,14 @@ const _staffSlides = <_TutorialSlide>[
         'Choose Return and scan the unit or start typing its tag to find an active '
         'checkout. Verify the unit before confirming. Mark for maintenance only if it '
         'should stay unavailable. Unit QR labels are under Inventory → item details → Units.',
+    preview: () => const _StaffPreview('Return equipment', [
+      (Icons.qr_code_scanner, 'Scan unit QR', 'Or type the equipment unit ID'),
+      (
+        Icons.build_outlined,
+        'Mark for maintenance',
+        'Keep a damaged unit unavailable',
+      ),
+    ]),
   ),
   _TutorialSlide(
     icon: Icons.format_list_numbered,
@@ -183,6 +222,18 @@ const _staffSlides = <_TutorialSlide>[
         'When a unit is available and students are waiting, it appears in Waitlist '
         'ready on the dashboard. Choose Offer next pickup to give the next student a '
         '24-hour hold. Check Reservations when the student comes to the desk.',
+    preview: () => const _StaffPreview('Waitlist ready', [
+      (
+        Icons.mic_none,
+        'Practice Audio Recorder',
+        '1 unit available · 1 waiting',
+      ),
+      (
+        Icons.event_available_outlined,
+        'Offer next pickup',
+        'Start the 24-hour hold',
+      ),
+    ]),
   ),
   _TutorialSlide(
     icon: Icons.notifications_outlined,
@@ -190,7 +241,15 @@ const _staffSlides = <_TutorialSlide>[
     body:
         'The bell counts new pickups and overdue returns. Opening it clears the '
         'count. Use your account menu to edit your profile, change appearance, '
-        'or replay this walkthrough.',
+        'or replay this walkthrough. Select Try it yourself to practice with sample data.',
+    preview: () => const _StaffPreview('Notifications', [
+      (Icons.event_outlined, 'Pickup waiting', 'Open the matching reservation'),
+      (
+        Icons.assignment_late_outlined,
+        'Return overdue',
+        'Open the matching checkout',
+      ),
+    ]),
   ),
 ];
 
@@ -289,18 +348,19 @@ class _TutorialScreenState extends State<TutorialScreen> {
                   padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 520),
-                    child: Row(
+                    child: OverflowBar(
+                      alignment: _index > 0
+                          ? MainAxisAlignment.spaceBetween
+                          : MainAxisAlignment.end,
+                      overflowAlignment: OverflowBarAlignment.end,
+                      spacing: 8,
+                      overflowSpacing: 8,
                       children: [
-                        SizedBox(
-                          width: 96,
-                          child: _index > 0
-                              ? TextButton(
-                                  onPressed: _back,
-                                  child: const Text('Back'),
-                                )
-                              : null,
-                        ),
-                        const Spacer(),
+                        if (_index > 0)
+                          TextButton(
+                            onPressed: _back,
+                            child: const Text('Back'),
+                          ),
                         FilledButton(
                           onPressed: _next,
                           style: FilledButton.styleFrom(
@@ -422,6 +482,38 @@ class _PreviewFrame extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Reads like the student's on-screen previews, without opening real staff
+/// actions or loading any live records while the tour is on screen.
+class _StaffPreview extends StatelessWidget {
+  const _StaffPreview(this.title, this.rows);
+
+  final String title;
+  final List<(IconData, String, String)> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(title, style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        for (final (icon, label, hint) in rows)
+          Card(
+            margin: const EdgeInsets.only(top: 6),
+            color: palette.surface,
+            child: ListTile(
+              dense: true,
+              leading: Icon(icon, color: palette.accent),
+              title: Text(label),
+              subtitle: Text(hint),
+            ),
+          ),
+      ],
     );
   }
 }

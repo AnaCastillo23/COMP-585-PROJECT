@@ -7,6 +7,7 @@ import '../core/theme/app_theme.dart';
 import '../core/utils/user_display.dart';
 import '../models/account_profile.dart';
 import '../models/loan.dart';
+import '../models/rental_focus.dart';
 import '../models/user_role.dart';
 import '../screens/profile_screen.dart';
 import '../screens/settings_screen.dart';
@@ -20,6 +21,7 @@ import '../screens/student/tutorial_screen.dart';
 import '../services/account_profile_service.dart';
 import '../services/equipment_service.dart';
 import '../services/firestore_reservation_service.dart';
+import '../services/lending_notification_dismissal_store.dart';
 import '../services/lending_notifications.dart';
 import '../services/loan_service.dart';
 import 'lending_notification_center.dart';
@@ -51,11 +53,23 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
   );
   late final Stream<List<Loan>> _studentLoanStream;
   late final StreamSubscription<List<LendingUpdate>> _feedSubscription;
+  late final StreamSubscription<LendingNotificationDismissals>
+  _dismissalSubscription;
+  late final _dismissalStore = LendingNotificationDismissalStore(_uid);
   late final FirestoreEquipmentService _studentEquipment;
+  List<LendingUpdate>? _currentUpdates;
+  LendingNotificationDismissals _savedDismissals =
+      const LendingNotificationDismissals();
+  final _localDismissals = <String>{};
+  DateTime? _localClearThrough;
+  bool _dismissalsLoaded = false;
+  bool _clearingNotifications = false;
   int _selectedIndex = 0;
   String? _checkoutUnitId;
   String? _checkoutLoanId;
   Object? _checkoutFocus;
+  RentalFocus? _rentalFocus;
+  Object? _rentalFocusRequest;
   _AccountAction? _accountPage;
   bool _showNotifications = false;
   bool _mobileNotificationsOpen = false;
@@ -85,6 +99,20 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
     _studentLoanStream = _role == UserRole.student
         ? loans.watchStudentLoans(_uid)
         : const Stream<List<Loan>>.empty();
+    _dismissalSubscription = _dismissalStore.watch().listen(
+      (dismissals) {
+        if (!mounted) return;
+        _savedDismissals = dismissals;
+        _dismissalsLoaded = true;
+        _refreshNotificationFeed();
+      },
+      onError: (Object _) {
+        if (!mounted) return;
+        // Keep the original feed usable if dismissal preferences fail to load.
+        _dismissalsLoaded = true;
+        _refreshNotificationFeed();
+      },
+    );
     _feedSubscription =
         watchLendingUpdates(
           role: _role,
@@ -97,14 +125,11 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
         ).listen(
           (updates) {
             if (!mounted) return;
-            _feed.value = AsyncSnapshot.withData(
-              ConnectionState.active,
-              updates,
-            );
-            if (_notificationCenterOpen) unawaited(_markRead());
+            _currentUpdates = updates;
+            _refreshNotificationFeed();
           },
           onError: (Object error, StackTrace stack) {
-            if (!mounted || _feed.value.hasData) return;
+            if (!mounted || _currentUpdates != null) return;
             _feed.value = AsyncSnapshot.withError(
               ConnectionState.active,
               error,
@@ -161,6 +186,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
   @override
   void dispose() {
     unawaited(_feedSubscription.cancel());
+    unawaited(_dismissalSubscription.cancel());
     _feed.dispose();
     super.dispose();
   }
@@ -189,15 +215,21 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
           ),
         ];
 
-  void _selectDestination(int index, {String? unitId, String? loanId}) =>
-      setState(() {
-        _selectedIndex = index;
-        _checkoutUnitId = unitId;
-        _checkoutLoanId = loanId;
-        _checkoutFocus = unitId == null ? null : Object();
-        _accountPage = null;
-        _showNotifications = false;
-      });
+  void _selectDestination(
+    int index, {
+    String? unitId,
+    String? loanId,
+    RentalFocus? rentalFocus,
+  }) => setState(() {
+    _selectedIndex = index;
+    _checkoutUnitId = unitId;
+    _checkoutLoanId = loanId;
+    _checkoutFocus = unitId == null ? null : Object();
+    _rentalFocus = rentalFocus;
+    _rentalFocusRequest = rentalFocus == null ? null : Object();
+    _accountPage = null;
+    _showNotifications = false;
+  });
 
   Widget _selectedScreen() {
     final profile = widget.profile;
@@ -228,9 +260,12 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
         2 => MyRentalsScreen(
           studentUid: _uid,
           reservationService: FirestoreReservationService.shared,
+          focus: _rentalFocus,
+          focusRequest: _rentalFocusRequest,
         ),
         _ => StudentDashboardScreen(
           onBrowseAll: () => _selectDestination(1),
+          onOpenRental: (focus) => _selectDestination(2, rentalFocus: focus),
           reservationService: FirestoreReservationService.shared,
           equipmentService: _studentEquipment,
           studentUid: _uid,
@@ -274,6 +309,61 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
         _accountPage = action;
         _showNotifications = false;
       });
+    }
+  }
+
+  void _refreshNotificationFeed() {
+    final updates = _currentUpdates;
+    if (updates == null || !_dismissalsLoaded) return;
+    final localCutoff = _localClearThrough;
+    _feed.value = AsyncSnapshot.withData(ConnectionState.active, [
+      for (final update in updates)
+        if ((localCutoff == null || update.at.isAfter(localCutoff)) &&
+            !_localDismissals.contains(update.dismissalKey) &&
+            !_savedDismissals.hides(update))
+          update,
+    ]);
+    if (_notificationCenterOpen) unawaited(_markRead());
+  }
+
+  Future<void> _dismissNotification(LendingUpdate update) async {
+    final key = update.dismissalKey;
+    if (!_localDismissals.add(key)) return;
+    _refreshNotificationFeed();
+    try {
+      await _dismissalStore.dismiss(update);
+    } catch (_) {
+      if (!mounted) return;
+      _localDismissals.remove(key);
+      _refreshNotificationFeed();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not clear this notification.')),
+      );
+    }
+  }
+
+  Future<void> _clearNotifications() async {
+    final items = _feed.value.data;
+    if (_clearingNotifications || items == null || items.isEmpty) return;
+
+    // Only clear through the latest event shown now. Updates arriving after
+    // the click still appear, even if the write takes a moment.
+    final previous = _localClearThrough;
+    final cutoff = items.first.at;
+    _clearingNotifications = true;
+    _localClearThrough = cutoff;
+    _refreshNotificationFeed();
+    try {
+      await _dismissalStore.clearThrough(cutoff);
+    } catch (_) {
+      if (!mounted) return;
+      _localClearThrough = previous;
+      _refreshNotificationFeed();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not clear notifications.')),
+      );
+    } finally {
+      _clearingNotifications = false;
     }
   }
 
@@ -324,6 +414,8 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
           isBottomSheet: true,
           onSeeMore: () => Navigator.of(sheetContext).pop(true),
           onOpen: (update) => Navigator.of(sheetContext).pop(update),
+          onDismiss: _dismissNotification,
+          onClearAll: _clearNotifications,
         ),
       ),
     );
@@ -342,7 +434,11 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
     unawaited(_markRead());
     final update = await showDialog<LendingUpdate>(
       context: context,
-      builder: (_) => LendingNotificationHistory(feed: _feed),
+      builder: (_) => LendingNotificationHistory(
+        feed: _feed,
+        onDismiss: _dismissNotification,
+        onClearAll: _clearNotifications,
+      ),
     );
     _historyOpen = false;
     if (mounted && update != null) await _openUpdate(update);
@@ -350,7 +446,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
 
   Future<void> _openUpdate(LendingUpdate update) async {
     if (_role == UserRole.student) {
-      _selectDestination(2);
+      _selectDestination(2, rentalFocus: update.studentRentalFocus);
     } else if (update.kind == LendingUpdateKind.pendingPickup) {
       _selectDestination(0);
       await openStaffReservations(
@@ -441,6 +537,8 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
                       feed: _feed,
                       onSeeMore: _showNotificationHistory,
                       onOpen: _openUpdate,
+                      onDismiss: _dismissNotification,
+                      onClearAll: _clearNotifications,
                     ),
                   ),
                 ],

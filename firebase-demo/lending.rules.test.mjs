@@ -9,7 +9,7 @@ import {
 import {
   collection, deleteDoc, deleteField, doc, documentId,
   getDoc, getDocFromServer, getDocs, orderBy, query, runTransaction,
-  serverTimestamp, Timestamp, updateDoc, where, writeBatch,
+  serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 
 // No production config, no external host, and no clearing the demo database.
@@ -374,6 +374,49 @@ test('staff theme and notification cursor persist without a student ID', async (
   assert.equal(saved.data().appearance, 'dark');
   assert(saved.data().notificationsSeenThrough.isEqual(seen));
   assert.equal(saved.data().studentId, undefined);
+});
+
+test('notification dismissals sync privately for both staff and students', async () => {
+  const { student, a, other, b, staff, staffUid } = await fixture();
+  const inbox = (db, uid) => collection(db, 'users', uid, 'notificationDismissals');
+  const entry = (db, uid) => doc(inbox(db, uid), 'event_same_notification');
+  const cursor = (db, uid) => doc(inbox(db, uid), 'clearAll');
+  const time = Timestamp.fromMillis(Date.now() - 3000);
+
+  for (const [account, uid] of [[student, a], [staff, staffUid]]) {
+    await assertSucceeds(setDoc(entry(account, uid), { dismissed: true }));
+    await assertSucceeds(setDoc(entry(account, uid), { dismissed: true }));
+    await assertSucceeds(setDoc(cursor(account, uid), { through: time }));
+    const reloaded = env.authenticatedContext(uid).firestore();
+    assert.equal((await getDocs(inbox(reloaded, uid))).size, 2);
+    assert.equal((await getDocFromServer(entry(reloaded, uid))).data().dismissed, true);
+    assert((await getDocFromServer(cursor(reloaded, uid))).data().through.isEqual(time));
+  }
+
+  // Staff can read student profiles, but never their private dismissal state.
+  await assertFails(getDocs(inbox(staff, a)));
+  await assertFails(getDoc(entry(student, staffUid)));
+  await assertFails(setDoc(entry(staff, a), { dismissed: true }));
+  await assertFails(setDoc(entry(other, a), { dismissed: true }));
+  await assertFails(setDoc(cursor(student, b), { through: time }));
+  await assertFails(getDocs(inbox(env.unauthenticatedContext().firestore(), a)));
+});
+
+test('clear-all cursors can only advance to a real, non-future timestamp', async () => {
+  const { student, a } = await fixture();
+  const inbox = collection(student, 'users', a, 'notificationDismissals');
+  const cursor = doc(inbox, 'clearAll');
+  const now = Date.now();
+  const earlier = Timestamp.fromMillis(now - 10_000);
+  const newer = Timestamp.fromMillis(now - 5000);
+  await assertSucceeds(setDoc(cursor, { through: earlier }));
+  await assertSucceeds(setDoc(cursor, { through: newer }));
+  await assertFails(setDoc(cursor, { through: earlier }));
+  await assertFails(setDoc(cursor, { through: Timestamp.fromMillis(now + 60_000) }));
+  await assertFails(setDoc(cursor, { through: 'today' }));
+  await assertFails(setDoc(doc(inbox, 'event_invalid'), { dismissed: false }));
+  await assertFails(setDoc(doc(inbox, 'event_invalid'), { dismissed: true, loanId: 'unrelated' }));
+  await assertFails(setDoc(doc(inbox, 'unknown'), { dismissed: true }));
 });
 
 test('a normal new student registration can still claim a unique student ID', async () => {

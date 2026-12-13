@@ -6,6 +6,7 @@ import '../../core/theme/app_theme.dart';
 import '../../data/mock_data.dart';
 import '../../models/equipment.dart';
 import '../../models/loan.dart';
+import '../../models/rental_focus.dart';
 import '../../models/reservation.dart';
 import '../../models/waitlist_entry.dart';
 import '../../services/equipment_service.dart';
@@ -17,6 +18,7 @@ class StudentDashboardScreen extends StatefulWidget {
   const StudentDashboardScreen({
     super.key,
     required this.onBrowseAll,
+    this.onOpenRental,
     this.reservationService,
     this.equipmentService,
     this.loanStream,
@@ -25,6 +27,7 @@ class StudentDashboardScreen extends StatefulWidget {
   });
 
   final VoidCallback onBrowseAll;
+  final ValueChanged<RentalFocus>? onOpenRental;
   final ReservationService? reservationService;
   final EquipmentService? equipmentService;
   final Stream<List<Loan>>? loanStream;
@@ -189,6 +192,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
             );
 
             final equipmentPanel = _EquipmentSummaryPanel(
+              onOpenRental: widget.onOpenRental,
               reservations: _reservations,
               waitlistEntries: _waitlistEntries,
               activeLoans: activeLoans,
@@ -463,6 +467,7 @@ class _StatCard extends StatelessWidget {
 
 class _EquipmentSummaryPanel extends StatelessWidget {
   const _EquipmentSummaryPanel({
+    required this.onOpenRental,
     required this.reservations,
     required this.waitlistEntries,
     required this.activeLoans,
@@ -471,6 +476,7 @@ class _EquipmentSummaryPanel extends StatelessWidget {
     required this.requestLoadFailed,
   });
 
+  final ValueChanged<RentalFocus>? onOpenRental;
   final List<Reservation> reservations;
   final List<WaitlistEntry> waitlistEntries;
   final List<Loan> activeLoans;
@@ -511,7 +517,9 @@ class _EquipmentSummaryPanel extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            'Ordered by the next required action',
+            onOpenRental == null
+                ? 'Ordered by the next required action'
+                : 'Select an item to see it in My Rentals',
             style: TextStyle(color: AppPalette.of(context).muted),
           ),
           const SizedBox(height: 16),
@@ -543,7 +551,10 @@ class _EquipmentSummaryPanel extends StatelessWidget {
             )
           else
             for (var index = 0; index < actions.length; index++) ...[
-              _EquipmentSummaryItem(action: actions[index]),
+              _EquipmentSummaryItem(
+                action: actions[index],
+                onOpenRental: onOpenRental,
+              ),
               if (index != actions.length - 1) const Divider(height: 28),
             ],
         ],
@@ -599,13 +610,11 @@ class _EquipmentSummaryPanel extends StatelessWidget {
   }
 }
 
-enum _EquipmentActionType { returnEquipment, pickupReservation, waitlist }
-
 class _EquipmentAction {
   const _EquipmentAction({
     required this.equipmentName,
     required this.subtitle,
-    required this.type,
+    required this.focus,
     this.deadline,
     this.waitlistPosition,
   });
@@ -614,7 +623,7 @@ class _EquipmentAction {
     return _EquipmentAction(
       equipmentName: loan.equipmentName,
       subtitle: loan.unitId,
-      type: _EquipmentActionType.returnEquipment,
+      focus: (kind: RentalEntryKind.loan, id: loan.id),
       deadline: loan.dueAt,
     );
   }
@@ -623,7 +632,7 @@ class _EquipmentAction {
     return _EquipmentAction(
       equipmentName: reservation.equipmentName,
       subtitle: reservation.id,
-      type: _EquipmentActionType.pickupReservation,
+      focus: (kind: RentalEntryKind.pickup, id: reservation.id),
       deadline: reservation.pickupDeadline,
     );
   }
@@ -632,22 +641,26 @@ class _EquipmentAction {
     return _EquipmentAction(
       equipmentName: entry.equipmentName,
       subtitle: entry.id,
-      type: _EquipmentActionType.waitlist,
+      focus: (kind: RentalEntryKind.waitlist, id: entry.id),
       waitlistPosition: entry.position,
     );
   }
 
   final String equipmentName;
   final String subtitle;
-  final _EquipmentActionType type;
+  final RentalFocus focus;
   final DateTime? deadline;
   final int? waitlistPosition;
 }
 
 class _EquipmentSummaryItem extends StatelessWidget {
-  const _EquipmentSummaryItem({required this.action});
+  const _EquipmentSummaryItem({
+    required this.action,
+    required this.onOpenRental,
+  });
 
   final _EquipmentAction action;
+  final ValueChanged<RentalFocus>? onOpenRental;
 
   @override
   Widget build(BuildContext context) {
@@ -657,8 +670,8 @@ class _EquipmentSummaryItem extends StatelessWidget {
     late final IconData icon;
     late final String statusText;
 
-    switch (action.type) {
-      case _EquipmentActionType.returnEquipment:
+    switch (action.focus.kind) {
+      case RentalEntryKind.loan:
         icon = Icons.inventory_2_outlined;
 
         if (action.deadline == null) {
@@ -674,7 +687,7 @@ class _EquipmentSummaryItem extends StatelessWidget {
           statusText = _formatReturnTime(remaining);
         }
 
-      case _EquipmentActionType.pickupReservation:
+      case RentalEntryKind.pickup:
         icon = Icons.event_outlined;
 
         if (action.deadline == null) {
@@ -689,7 +702,7 @@ class _EquipmentSummaryItem extends StatelessWidget {
           statusText = _formatPickupTime(remaining);
         }
 
-      case _EquipmentActionType.waitlist:
+      case RentalEntryKind.waitlist:
         icon = Icons.format_list_numbered;
         color = AppPalette.of(context).info;
         final position = action.waitlistPosition ?? 0;
@@ -698,7 +711,8 @@ class _EquipmentSummaryItem extends StatelessWidget {
             : 'On waitlist';
     }
 
-    return Row(
+    final open = onOpenRental;
+    final contents = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
@@ -739,7 +753,23 @@ class _EquipmentSummaryItem extends StatelessWidget {
             ],
           ),
         ),
+        if (open != null) ...[
+          const SizedBox(width: 8),
+          Icon(Icons.chevron_right, color: AppPalette.of(context).muted),
+        ],
       ],
+    );
+    if (open == null) return contents;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(9),
+        onTap: () => open(action.focus),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: contents,
+        ),
+      ),
     );
   }
 }
