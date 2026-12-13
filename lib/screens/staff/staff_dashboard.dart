@@ -12,9 +12,39 @@ import '../../services/equipment_service.dart';
 import '../../services/firestore_reservation_service.dart';
 import '../../services/loan_service.dart';
 import '../../services/reservation_service.dart';
+import '../../widgets/staff_dialog_title.dart';
 import 'equipment_form_dialog.dart';
 import 'lending_dialogs.dart';
+import 'maintenance_dialog.dart';
 import 'waitlist_ready_panel.dart';
+
+/// Also opened by a staff pickup notification, focused on that unit.
+Future<void> openStaffReservations({
+  required BuildContext context,
+  required EquipmentService equipmentService,
+  required ReservationService reservationService,
+  required StaffLendingService loans,
+  String? initialUnitId,
+}) async {
+  final pickup = await showDialog<Reservation>(
+    context: context,
+    builder: (_) => _ReservationsDialog(
+      service: reservationService,
+      initialUnitId: initialUnitId,
+    ),
+  );
+  if (pickup == null || !context.mounted) return;
+  final done = await showNewCheckoutDialog(
+    context: context,
+    equipmentService: equipmentService,
+    loans: loans,
+    pickup: pickup,
+  );
+  if (done == true && context.mounted) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Checkout created')));
+  }
+}
 
 class StaffDashboardScreen extends StatelessWidget {
   const StaffDashboardScreen({
@@ -52,12 +82,16 @@ class StaffDashboardScreen extends StatelessWidget {
             style: TextStyle(color: AppPalette.of(context).muted),
           ),
           const SizedBox(height: 22),
-          _StatsRow(service: service, 
-          reservationService: reservations,),
+          _StatsRow(service: service, reservationService: reservations),
           if (reservations is FirestoreReservationService)
             WaitlistReadyPanel(
               watch: reservations.watchReadyWaitlistPickups,
-              offerNext: reservations.offerNextPickup,
+              offerNext: (pickup) => reservations.offerNextPickup(
+                pickup.equipmentId,
+                expectedStudentUid: pickup.nextStudentUid,
+              ),
+              studentName: (uid) async =>
+                  (await LoanService().findStudentByUid(uid))?.name,
             ),
           const SizedBox(height: 28),
           _QuickActions(
@@ -92,9 +126,10 @@ class _StatsRowState extends State<_StatsRow> {
   );
   late final Stream<List<Loan>> _loans = LoanService().watchActiveLoans();
 
-  late final Stream<List<Reservation>> _reservations = widget.reservationService.watchAllReservations();
+  late final Stream<List<Reservation>> _reservations = widget.reservationService
+      .watchAllReservations();
 
- @override
+  @override
   Widget build(BuildContext context) {
     return StreamBuilder<List<Equipment>>(
       stream: _equipment,
@@ -105,8 +140,7 @@ class _StatsRowState extends State<_StatsRow> {
             return StreamBuilder<List<Reservation>>(
               stream: _reservations,
               builder: (context, reservationSnap) {
-                final items =
-                    equipmentSnap.data ?? const <Equipment>[];
+                final items = equipmentSnap.data ?? const <Equipment>[];
 
                 final total = items.fold<int>(
                   0,
@@ -121,14 +155,12 @@ class _StatsRowState extends State<_StatsRow> {
                 final maintenance = items.fold<int>(
                   0,
                   (sum, item) =>
-                      sum +
-                      item.countWithStatus(EquipmentStatus.maintenance),
+                      sum + item.countWithStatus(EquipmentStatus.maintenance),
                 );
 
                 final now = DateTime.now();
 
-                final reserved = (reservationSnap.data ??
-                        const <Reservation>[])
+                final reserved = (reservationSnap.data ?? const <Reservation>[])
                     .where(
                       (reservation) =>
                           reservation.status ==
@@ -136,7 +168,7 @@ class _StatsRowState extends State<_StatsRow> {
                           !reservation.isExpiredAt(now),
                     )
                     .length;
-                    
+
                 final checkedOut = loanSnap.data?.length ?? 0;
 
                 return Wrap(
@@ -232,12 +264,10 @@ class _QuickActions extends StatelessWidget {
   final ActivityService activityService;
 
   Future<void> _openIssueDialog(BuildContext context) async {
-    final reported = await showDialog<bool>(
+    final reported = await showStaffMaintenanceDialog(
       context: context,
-      builder: (_) => _IssueReportDialog(
-        equipmentService: service,
-        activityService: activityService,
-      ),
+      equipmentService: service,
+      reportIssue: activityService.reportMaintenanceIssue,
     );
     if (reported != true || !context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -271,8 +301,13 @@ class _QuickActions extends StatelessWidget {
           _QuickActionTile(
             icon: Icons.event_outlined,
             title: 'Reservations',
-            description: 'View upcoming pickups',
-            onTap: () => _openReservations(context, loans),
+            description: 'Complete pickups or cancel holds',
+            onTap: () => openStaffReservations(
+              context: context,
+              equipmentService: service,
+              reservationService: reservationService,
+              loans: loans,
+            ),
           ),
           _QuickActionTile(
             icon: Icons.add_box_outlined,
@@ -304,7 +339,8 @@ class _QuickActions extends StatelessWidget {
             _FeaturedQuickAction(
               icon: Icons.add_shopping_cart,
               title: 'Start checkout',
-              description: 'Scan or find a student, then choose a unit',
+              description:
+                  'Scan or find a student, then choose one unit per category',
               onTap: () => _startCheckout(context, loans),
             ),
             const SizedBox(height: 12),
@@ -345,30 +381,12 @@ class _QuickActions extends StatelessWidget {
     );
   }
 
-  Future<void> _openReservations(
-    BuildContext context,
-    LoanService loans,
-  ) async {
-    final pickup = await showDialog<Reservation>(
-      context: context,
-      builder: (_) => _ReservationsDialog(service: reservationService),
-    );
-    if (pickup != null && context.mounted) {
-      await _startCheckout(context, loans, pickup: pickup);
-    }
-  }
-
-  Future<void> _startCheckout(
-    BuildContext context,
-    LoanService loans, {
-    Reservation? pickup,
-  }) async {
+  Future<void> _startCheckout(BuildContext context, LoanService loans) async {
     try {
       final done = await showNewCheckoutDialog(
         context: context,
         equipmentService: service,
         loans: loans,
-        pickup: pickup,
       );
       if (done == true && context.mounted) {
         ScaffoldMessenger.of(context)
@@ -383,9 +401,9 @@ class _QuickActions extends StatelessWidget {
   }
 
   Future<void> _openMaintenanceDialog(BuildContext context) async {
-    final updated = await showDialog<bool>(
+    final updated = await showStaffMaintenanceDialog(
       context: context,
-      builder: (_) => _MaintenanceReleaseDialog(equipmentService: service),
+      equipmentService: service,
     );
     if (updated != true || !context.mounted) return;
     ScaffoldMessenger.of(
@@ -527,9 +545,10 @@ class _QuickActionTile extends StatelessWidget {
 }
 
 class _ReservationsDialog extends StatefulWidget {
-  const _ReservationsDialog({required this.service});
+  const _ReservationsDialog({required this.service, this.initialUnitId});
 
   final ReservationService service;
+  final String? initialUnitId;
 
   @override
   State<_ReservationsDialog> createState() => _ReservationsDialogState();
@@ -541,6 +560,8 @@ class _ReservationsDialogState extends State<_ReservationsDialog> {
   bool _loading = true;
   Object? _error;
   List<Reservation> _reservations = [];
+  late String? _unitId = widget.initialUnitId;
+  bool _canceling = false;
 
   @override
   void initState() {
@@ -579,6 +600,49 @@ class _ReservationsDialogState extends State<_ReservationsDialog> {
     );
   }
 
+  Future<void> _cancel(Reservation reservation) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const StaffDialogTitle('Cancel reservation?'),
+        content: Text(
+          'Release ${reservation.equipmentName} · ${reservation.id}? '
+          'The student will no longer have a pickup hold for this unit.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Keep reservation'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Cancel reservation'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || _canceling) return;
+    setState(() => _canceling = true);
+    try {
+      await widget.service.cancelReservation(reservation);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Reservation for ${reservation.id} canceled.')),
+      );
+    } catch (error) {
+      if (mounted) {
+        final message = error is ReservationServiceException
+            ? error.message
+            : 'Could not cancel this reservation. Try again.';
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
+      }
+    } finally {
+      if (mounted) setState(() => _canceling = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final width = (MediaQuery.sizeOf(context).width - 72)
@@ -589,559 +653,97 @@ class _ReservationsDialogState extends State<_ReservationsDialog> {
         .where(
           (hold) =>
               hold.status == ReservationStatus.pendingPickup &&
-              !hold.isExpiredAt(now),
+              !hold.isExpiredAt(now) &&
+              (_unitId == null || hold.id == _unitId),
         )
         .toList();
 
-    return AlertDialog(
-      backgroundColor: AppPalette.of(context).surface,
-      surfaceTintColor: Colors.transparent,
-      title: const Text('Upcoming reservations'),
-      content: SizedBox(
-        width: width,
-        height: 320,
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-            ? Center(
-                child: Text(
-                  'Could not load reservations: $_error',
-                  style: TextStyle(color: AppPalette.of(context).accent),
-                ),
-              )
-            : upcoming.isEmpty
-            ? Center(
-                child: Text(
-                  'There are no upcoming pickups.',
-                  style: TextStyle(color: AppPalette.of(context).muted),
-                ),
-              )
-            : ListView.separated(
-                itemCount: upcoming.length,
-                separatorBuilder: (context, index) => const Divider(height: 1),
-                itemBuilder: (context, index) {
-                  final reservation = upcoming[index];
-                  final localizations = MaterialLocalizations.of(context);
-                  final pickupDate = localizations.formatMediumDate(
-                    reservation.pickupDeadline,
-                  );
-                  final pickupTime = localizations.formatTimeOfDay(
-                    TimeOfDay.fromDateTime(reservation.pickupDeadline),
-                  );
-
-                  return ListTile(
-                    leading: Icon(
-                      Icons.event_outlined,
-                      color: AppPalette.of(context).accent,
-                    ),
-                    title: Text(reservation.equipmentName),
-                    subtitle: Text(
-                      '${reservation.id}\nPickup by $pickupDate at $pickupTime',
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.of(context).pop(reservation),
-                    isThreeLine: true,
-                  );
-                },
-              ),
-      ),
-      actions: [
-        if (_error != null)
-          TextButton(onPressed: _listen, child: const Text('Retry')),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
+    return PopScope(
+      canPop: !_canceling,
+      child: AlertDialog(
+        backgroundColor: AppPalette.of(context).surface,
+        surfaceTintColor: Colors.transparent,
+        title: StaffDialogTitle(
+          _unitId == null
+              ? 'Upcoming reservations'
+              : 'Reservation for $_unitId',
+          closeEnabled: !_canceling,
         ),
-      ],
-    );
-  }
-}
-
-typedef _ReportableUnit = ({Equipment equipment, EquipmentUnit unit});
-typedef _MaintenanceUnit = ({Equipment equipment, EquipmentUnit unit});
-
-class _IssueReportDialog extends StatefulWidget {
-  const _IssueReportDialog({
-    required this.equipmentService,
-    required this.activityService,
-  });
-
-  final EquipmentService equipmentService;
-  final ActivityService activityService;
-
-  @override
-  State<_IssueReportDialog> createState() => _IssueReportDialogState();
-}
-
-class _IssueReportDialogState extends State<_IssueReportDialog> {
-  final _formKey = GlobalKey<FormState>();
-  final _detailsController = TextEditingController();
-  final _unitIdController = TextEditingController();
-
-  late final Stream<List<Equipment>> _equipmentStream;
-  _ReportableUnit? _selectedUnit;
-  String? _searchError;
-  String? _error;
-  bool _searched = false;
-  bool _saving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _equipmentStream = widget.equipmentService.watchEquipment();
-  }
-
-  @override
-  void dispose() {
-    _detailsController.dispose();
-    _unitIdController.dispose();
-    super.dispose();
-  }
-
-  void _searchUnit(List<_ReportableUnit> units) {
-    final unitId = _unitIdController.text.trim().toLowerCase();
-    if (unitId.isEmpty) return;
-
-    final match = units
-        .where((option) => option.unit.id.toLowerCase() == unitId)
-        .firstOrNull;
-    setState(() {
-      _searched = true;
-      _selectedUnit = match;
-      _searchError = match == null
-          ? 'No reportable unit found for ${_unitIdController.text.trim()}.'
-          : null;
-      _error = null;
-    });
-  }
-
-  Future<void> _submit(_ReportableUnit unit) async {
-    if (_formKey.currentState?.validate() != true) return;
-
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-
-    try {
-      await widget.activityService.reportMaintenanceIssue(
-        unitId: unit.unit.id,
-        equipmentName: unit.equipment.name,
-        details: _detailsController.text,
-      );
-      if (!mounted) return;
-      Navigator.of(context).pop(true);
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _error = 'Could not report issue: $error');
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final width = (MediaQuery.sizeOf(context).width - 72)
-        .clamp(0.0, 560.0)
-        .toDouble();
-
-    return StreamBuilder<List<Equipment>>(
-      stream: _equipmentStream,
-      builder: (context, snapshot) {
-        final reportableUnits = [
-          for (final equipment in snapshot.data ?? const <Equipment>[])
-            for (final unit in equipment.units)
-              if (unit.status != EquipmentStatus.maintenance)
-                (equipment: equipment, unit: unit),
-        ];
-        final selectedUnit = _selectedUnit;
-
-        return AlertDialog(
-          backgroundColor: AppPalette.of(context).surface,
-          surfaceTintColor: Colors.transparent,
-          title: const Text('Report an equipment issue'),
-          content: SizedBox(
-            width: width,
-            child: snapshot.hasError
-                ? Text(
-                    'Could not load equipment: ${snapshot.error}',
+        content: SizedBox(
+          width: width,
+          height: 320,
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _error != null
+              ? Center(
+                  child: Text(
+                    'Could not load reservations: $_error',
                     style: TextStyle(color: AppPalette.of(context).accent),
-                  )
-                : !snapshot.hasData
-                ? const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(child: CircularProgressIndicator()),
-                  )
-                : Form(
-                    key: _formKey,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _unitIdController,
-                                textCapitalization:
-                                    TextCapitalization.characters,
-                                textInputAction: TextInputAction.search,
-                                onSubmitted: (_) =>
-                                    _searchUnit(reportableUnits),
-                                decoration: const InputDecoration(
-                                  labelText: 'Equipment unit ID',
-                                  hintText: 'e.g. EQ-0001',
-                                  prefixIcon: Icon(Icons.search),
-                                ),
-                                onChanged: (_) => setState(() {
-                                  _selectedUnit = null;
-                                  _searched = false;
-                                  _searchError = null;
-                                  _error = null;
-                                }),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            FilledButton(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: AppColors.csunRed,
-                              ),
-                              onPressed:
-                                  _saving ||
-                                      _unitIdController.text.trim().isEmpty
-                                  ? null
-                                  : () => _searchUnit(reportableUnits),
-                              child: const Text('Search'),
-                            ),
-                          ],
-                        ),
-                        if (_searched && _searchError != null) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            _searchError!,
-                            style: TextStyle(
-                              color: AppPalette.of(context).accent,
-                            ),
-                          ),
-                        ],
-                        if (reportableUnits.isEmpty)
-                          Text(
-                            'There are no equipment units available to report.',
-                            style: TextStyle(
-                              color: AppPalette.of(context).muted,
-                            ),
-                          )
-                        else if (selectedUnit != null)
-                          Container(
-                            width: double.infinity,
-                            margin: const EdgeInsets.only(top: 12),
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: AppPalette.of(context)
-                                  .neutral(Color(0xFFF7F8FA)),
-                              border: Border.all(
-                                color: AppPalette.of(context).border,
-                              ),
-                              borderRadius: BorderRadius.circular(9),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  selectedUnit.equipment.name,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  'Unit ID: ${selectedUnit.unit.id}',
-                                  style: TextStyle(
-                                    color: AppPalette.of(context).muted,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        const SizedBox(height: 12),
-                        TextFormField(
-                          controller: _detailsController,
-                          minLines: 3,
-                          maxLines: 5,
-                          maxLength: 500,
-                          decoration: const InputDecoration(
-                            labelText: 'Describe the issue',
-                            alignLabelWithHint: true,
-                            border: OutlineInputBorder(),
-                          ),
-                          validator: (value) =>
-                              value == null || value.trim().isEmpty
-                              ? 'Enter a description of the issue.'
-                              : null,
-                        ),
-                        if (_error != null) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            _error!,
-                            style: TextStyle(
-                              color: AppPalette.of(context).accent,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
                   ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: _saving ? null : () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: _saving || selectedUnit == null
-                  ? null
-                  : () => _submit(selectedUnit),
-              child: _saving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Text('Submit report'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _MaintenanceReleaseDialog extends StatefulWidget {
-  const _MaintenanceReleaseDialog({required this.equipmentService});
-
-  final EquipmentService equipmentService;
-
-  @override
-  State<_MaintenanceReleaseDialog> createState() =>
-      _MaintenanceReleaseDialogState();
-}
-
-class _MaintenanceReleaseDialogState extends State<_MaintenanceReleaseDialog> {
-  final _unitIdController = TextEditingController();
-
-  late final Stream<List<Equipment>> _equipmentStream;
-  _MaintenanceUnit? _selectedUnit;
-  String? _error;
-  bool _searched = false;
-  bool _saving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _equipmentStream = widget.equipmentService.watchEquipment();
-  }
-
-  @override
-  void dispose() {
-    _unitIdController.dispose();
-    super.dispose();
-  }
-
-  void _searchUnit(List<_MaintenanceUnit> units) {
-    final unitId = _unitIdController.text.trim().toLowerCase();
-    if (unitId.isEmpty) return;
-
-    final match = units
-        .where((option) => option.unit.id.toLowerCase() == unitId)
-        .firstOrNull;
-    setState(() {
-      _searched = true;
-      _selectedUnit = match;
-      _error = match == null
-          ? 'No item in maintenance found for '
-                '${_unitIdController.text.trim()}.'
-          : null;
-    });
-  }
-
-  Future<void> _markAvailable(_MaintenanceUnit unit) async {
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-
-    try {
-      await widget.equipmentService.setUnitStatus(
-        unit.unit.id,
-        EquipmentStatus.available,
-      );
-      if (!mounted) return;
-      Navigator.of(context).pop(true);
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _saving = false;
-        _error = 'Could not update ${unit.unit.id}: $error';
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final width = (MediaQuery.sizeOf(context).width - 72)
-        .clamp(0.0, 480.0)
-        .toDouble();
-
-    return StreamBuilder<List<Equipment>>(
-      stream: _equipmentStream,
-      builder: (context, snapshot) {
-        final maintenanceUnits = [
-          for (final equipment in snapshot.data ?? const <Equipment>[])
-            for (final unit in equipment.units)
-              if (unit.status == EquipmentStatus.maintenance)
-                (equipment: equipment, unit: unit),
-        ];
-        final selectedUnit = _selectedUnit;
-
-        return AlertDialog(
-          backgroundColor: AppPalette.of(context).surface,
-          surfaceTintColor: Colors.transparent,
-          title: const Text('Take equipment off maintenance'),
-          content: SizedBox(
-            width: width,
-            child: snapshot.hasError
-                ? Text(
-                    'Could not load equipment: ${snapshot.error}',
-                    style: TextStyle(color: AppPalette.of(context).accent),
-                  )
-                : !snapshot.hasData
-                ? const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(child: CircularProgressIndicator()),
-                  )
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _unitIdController,
-                              textCapitalization: TextCapitalization.characters,
-                              textInputAction: TextInputAction.search,
-                              onSubmitted: (_) => _searchUnit(maintenanceUnits),
-                              onChanged: (_) => setState(() {
-                                _selectedUnit = null;
-                                _searched = false;
-                                _error = null;
-                              }),
-                              decoration: const InputDecoration(
-                                labelText: 'Equipment unit ID',
-                                hintText: 'e.g. EQ-0001',
-                                prefixIcon: Icon(Icons.search),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          FilledButton(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: AppColors.csunRed,
-                            ),
-                            onPressed:
-                                _saving || _unitIdController.text.trim().isEmpty
-                                ? null
-                                : () => _searchUnit(maintenanceUnits),
-                            child: const Text('Search'),
-                          ),
-                        ],
-                      ),
-                      if (_searched && _error != null) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          _error!,
-                          style: TextStyle(
-                            color: AppPalette.of(context).accent,
-                          ),
-                        ),
-                      ],
-                      if (maintenanceUnits.isEmpty) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          'There are no items currently in maintenance.',
-                          style: TextStyle(color: AppPalette.of(context).muted),
-                        ),
-                      ] else if (selectedUnit != null)
-                        Container(
-                          width: double.infinity,
-                          margin: const EdgeInsets.only(top: 12),
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: AppPalette.of(context)
-                                .neutral(Color(0xFFF7F8FA)),
-                            border: Border.all(
-                              color: AppPalette.of(context).border,
-                            ),
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      selectedUnit.equipment.name,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  const _ActivityPill(label: 'In Maintenance'),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Unit ID: ${selectedUnit.unit.id}',
-                                style: TextStyle(
-                                  color: AppPalette.of(context).muted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                    ],
+                )
+              : upcoming.isEmpty
+              ? Center(
+                  child: Text(
+                    _unitId == null
+                        ? 'There are no upcoming pickups.'
+                        : 'This unit no longer has an upcoming pickup.',
+                    style: TextStyle(color: AppPalette.of(context).muted),
                   ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: _saving ? null : () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: AppColors.csunRed),
-              onPressed: _saving || selectedUnit == null
-                  ? null
-                  : () => _markAvailable(selectedUnit),
-              child: _saving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
+                )
+              : ListView.separated(
+                  itemCount: upcoming.length,
+                  separatorBuilder: (context, index) =>
+                      const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final reservation = upcoming[index];
+                    final localizations = MaterialLocalizations.of(context);
+                    final pickupDate = localizations.formatMediumDate(
+                      reservation.pickupDeadline,
+                    );
+                    final pickupTime = localizations.formatTimeOfDay(
+                      TimeOfDay.fromDateTime(reservation.pickupDeadline),
+                    );
+
+                    return ListTile(
+                      leading: Icon(
+                        Icons.event_outlined,
+                        color: AppPalette.of(context).accent,
                       ),
-                    )
-                  : const Text('Mark available'),
+                      title: Text(reservation.equipmentName),
+                      subtitle: Text(
+                        '${reservation.id}\nPickup by $pickupDate at $pickupTime',
+                      ),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.event_busy_outlined),
+                        tooltip: 'Cancel reservation for ${reservation.id}',
+                        onPressed: _canceling
+                            ? null
+                            : () => _cancel(reservation),
+                      ),
+                      onTap: _canceling
+                          ? null
+                          : () => Navigator.of(context).pop(reservation),
+                      isThreeLine: true,
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          if (_unitId != null)
+            TextButton(
+              onPressed: _canceling
+                  ? null
+                  : () => setState(() => _unitId = null),
+              child: const Text('Show all reservations'),
             ),
-          ],
-        );
-      },
+          if (_error != null)
+            TextButton(onPressed: _listen, child: const Text('Retry')),
+          TextButton(
+            onPressed: _canceling ? null : () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1210,7 +812,7 @@ class _StudentLookupDialogState extends State<_StudentLookupDialog> {
         .toDouble();
 
     return AlertDialog(
-      title: const Text('Find student'),
+      title: const StaffDialogTitle('Find student'),
       backgroundColor: AppPalette.of(context).surface,
       surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),

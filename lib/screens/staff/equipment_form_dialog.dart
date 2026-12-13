@@ -7,6 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/image_compress.dart';
 import '../../models/equipment.dart';
 import '../../services/equipment_service.dart';
+import '../../widgets/staff_dialog_title.dart';
 
 Future<void> showEquipmentFormDialog(
   BuildContext context,
@@ -79,7 +80,7 @@ class _EquipmentFormDialogState extends State<_EquipmentFormDialog> {
     }
 
     final files = await _picker.pickMultiImage();
-    if (files.isEmpty) return;
+    if (!mounted || files.isEmpty) return;
 
     setState(() => _processingImage = true);
     // Let the spinner paint before the (synchronous) compression runs.
@@ -118,7 +119,7 @@ class _EquipmentFormDialogState extends State<_EquipmentFormDialog> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('Remove units?'),
+          title: const StaffDialogTitle('Remove units?'),
           content: Text(
             'This deletes $removing unit${removing == 1 ? '' : 's'}, starting '
             'with units that are not available. Their IDs cannot be recovered.',
@@ -284,94 +285,100 @@ class _EquipmentFormDialogState extends State<_EquipmentFormDialog> {
   Widget build(BuildContext context) {
     final hasImage = _images.isNotEmpty;
 
-    return AlertDialog(
-      backgroundColor: AppPalette.of(context).surface,
-      title: Text(_isNew ? 'Add equipment' : 'Edit equipment'),
-      content: SizedBox(
-        width: 420,
-        child: Form(
-          key: _formKey,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _preview(),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed:
-                      (_saving || _processingImage || _images.length >= 5)
-                      ? null
-                      : _pickImages,
-                  icon: const Icon(Icons.upload_outlined),
-                  label: Text(
-                    hasImage
-                        ? 'Add images (${_images.length}/5)'
-                        : 'Upload images',
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        backgroundColor: AppPalette.of(context).surface,
+        title: StaffDialogTitle(
+          _isNew ? 'Add equipment' : 'Edit equipment',
+          closeEnabled: !_saving,
+        ),
+        content: SizedBox(
+          width: 420,
+          child: Form(
+            key: _formKey,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _preview(),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed:
+                        (_saving || _processingImage || _images.length >= 5)
+                        ? null
+                        : _pickImages,
+                    icon: const Icon(Icons.upload_outlined),
+                    label: Text(
+                      hasImage
+                          ? 'Add images (${_images.length}/5)'
+                          : 'Upload images',
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _name,
-                  decoration: const InputDecoration(labelText: 'Name'),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Required' : null,
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: _category,
-                  decoration: const InputDecoration(labelText: 'Category'),
-                  items: [
-                    for (final c in Equipment.categories)
-                      DropdownMenuItem(value: c, child: Text(c)),
-                  ],
-                  onChanged: (v) => setState(() => _category = v!),
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _description,
-                  maxLines: 3,
-                  decoration: const InputDecoration(
-                    labelText: 'Description',
-                    helperText: 'Use one “Label: value” line per specification if needed.',
-                    helperMaxLines: 2,
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _name,
+                    decoration: const InputDecoration(labelText: 'Name'),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Required' : null,
                   ),
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _units,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    labelText: _isNew ? 'Number of units' : 'Total units',
-                    helperText: _isNew
-                        ? 'Each unit gets its own ID (EQ-0000)'
-                        : 'Raising adds units with new IDs. Lowering removes '
-                              'units that are not available first.',
-                    helperMaxLines: 3,
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: _category,
+                    decoration: const InputDecoration(labelText: 'Category'),
+                    items: [
+                      for (final c in Equipment.categories)
+                        DropdownMenuItem(value: c, child: Text(c)),
+                    ],
+                    onChanged: (v) => setState(() => _category = v!),
                   ),
-                  validator: (v) {
-                    final n = int.tryParse(v?.trim() ?? '');
-                    if (n == null || n < 1 || n > Equipment.maxUnits) {
-                      return 'Enter a number from 1 to ${Equipment.maxUnits}';
-                    }
-                    return null;
-                  },
-                ),
-              ],
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _description,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: 'Description',
+                      helperText: 'Use one “Label: value” line per specification if needed.',
+                      helperMaxLines: 2,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _units,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: _isNew ? 'Number of units' : 'Total units',
+                      helperText: _isNew
+                          ? 'Each unit gets its own ID (EQ-0000)'
+                          : 'Raising adds units with new IDs. Lowering removes '
+                                'units that are not available first.',
+                      helperMaxLines: 3,
+                    ),
+                    validator: (v) {
+                      final n = int.tryParse(v?.trim() ?? '');
+                      if (n == null || n < 1 || n > Equipment.maxUnits) {
+                        return 'Enter a number from 1 to ${Equipment.maxUnits}';
+                      }
+                      return null;
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
         ),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: (_saving || _processingImage) ? null : _save,
+            child: Text(_saving ? 'Saving…' : 'Save'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: (_saving || _processingImage) ? null : _save,
-          child: Text(_saving ? 'Saving…' : 'Save'),
-        ),
-      ],
     );
   }
 }

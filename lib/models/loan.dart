@@ -15,6 +15,7 @@ class Loan {
     required this.unitId,
     required this.checkedOutAt,
     required this.dueAt,
+    this.category,
     this.returnedAt,
   });
 
@@ -24,6 +25,7 @@ class Loan {
   final String studentName;
   final String equipmentId;
   final String equipmentName;
+  final String? category; // Snapshot from checkout; older closed loans omit it.
   final String unitId; // e.g. EQ-0004
   final DateTime checkedOutAt;
   final DateTime dueAt;
@@ -52,6 +54,7 @@ class Loan {
       studentName: d['studentName'] as String,
       equipmentId: d['equipmentId'] as String,
       equipmentName: d['equipmentName'] as String,
+      category: d['category'] as String?,
       unitId: d['unitId'] as String,
       // serverTimestamp is briefly null on the local snapshot after a write.
       checkedOutAt: checkedOutAt,

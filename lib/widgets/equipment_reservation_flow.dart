@@ -31,12 +31,15 @@ Future<void> showEquipmentReservationFlow({
                     'If it is not picked up during that time, it becomes '
                     'available again.\n\n'
                     'The two-week rental period begins only after staff '
-                    'completes the checkout.'
+                    'completes the checkout. This reservation removes your '
+                    'waitlist positions for this category.'
               : 'This equipment is currently unavailable. You can join its '
                     'waitlist, and your current position will appear in '
                     'My Rentals.\n\n'
                     'Your 24-hour pickup period will begin only after '
                     'equipment becomes available and is assigned to you. '
+                    'A reservation removes your other waitlist positions '
+                    'in the same category. '
                     'Would you like to join the waitlist?',
         ),
         actions: [
@@ -63,6 +66,7 @@ Future<void> showEquipmentReservationFlow({
         studentUid: studentUid,
         equipmentId: equipment.id,
         equipmentName: equipment.name,
+        category: equipment.category,
       );
 
       if (!context.mounted) {
@@ -79,6 +83,7 @@ Future<void> showEquipmentReservationFlow({
         studentUid: studentUid,
         equipmentId: equipment.id,
         equipmentName: equipment.name,
+        category: equipment.category,
       );
 
       if (!context.mounted) {

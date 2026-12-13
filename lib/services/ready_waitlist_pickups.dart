@@ -7,12 +7,14 @@ class ReadyWaitlistPickup {
     required this.equipmentName,
     required this.availableUnits,
     required this.waitingStudents,
+    this.nextStudentUid,
   });
 
   final String equipmentId;
   final String equipmentName;
   final int availableUnits;
   final int waitingStudents;
+  final String? nextStudentUid;
 }
 
 typedef WaitlistStock = ({
@@ -21,14 +23,16 @@ typedef WaitlistStock = ({
   int availableUnits,
 });
 
-/// Combine the live stock and queue counts. The stock stream has already
+typedef WaitlistQueue = ({int count, String? nextStudentUid});
+
+/// Combine live stock and queue heads. The stock stream has already
 /// excluded checked-out, maintenance, and actively held units.
 Stream<List<ReadyWaitlistPickup>> combineReadyWaitlistPickups(
   Stream<List<WaitlistStock>> stock,
-  Stream<Map<String, int>> queues,
+  Stream<Map<String, WaitlistQueue>> queues,
 ) => Stream.multi((events) {
   List<WaitlistStock>? items;
-  Map<String, int>? waiting;
+  Map<String, WaitlistQueue>? waiting;
   var finishedSources = 0;
 
   void emit() {
@@ -37,12 +41,14 @@ Stream<List<ReadyWaitlistPickup>> combineReadyWaitlistPickups(
     if (inventory == null || counts == null || events.isClosed) return;
     final ready = [
       for (final item in inventory)
-        if (item.availableUnits > 0 && (counts[item.equipmentId] ?? 0) > 0)
+        if (counts[item.equipmentId] case final queue?
+            when item.availableUnits > 0 && queue.count > 0)
           ReadyWaitlistPickup(
             equipmentId: item.equipmentId,
             equipmentName: item.equipmentName,
             availableUnits: item.availableUnits,
-            waitingStudents: counts[item.equipmentId]!,
+            waitingStudents: queue.count,
+            nextStudentUid: queue.nextStudentUid,
           ),
     ]..sort((a, b) => a.equipmentName.compareTo(b.equipmentName));
     events.add(ready);
