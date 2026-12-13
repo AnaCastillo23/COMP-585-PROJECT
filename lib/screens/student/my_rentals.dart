@@ -30,11 +30,13 @@ class MyRentalsScreen extends StatefulWidget {
 class _MyRentalsScreenState extends State<MyRentalsScreen> {
   late final ReservationService _reservationService;
   late final Stream<List<Loan>> _loanStream =
-    widget.loanStream ?? LoanService().watchStudentLoans(widget.studentUid);
+      widget.loanStream ?? LoanService().watchStudentLoans(widget.studentUid);
 
   List<Reservation> _reservations = [];
   List<WaitlistEntry> _waitlistEntries = [];
   StreamSubscription<List<Reservation>>? _reservationSub;
+  StreamSubscription<void>? _waitlistSub;
+  int _waitlistRevision = 0;
   Timer? _clock;
   bool _loadingReservations = true;
   bool _reservationLoadFailed = false;
@@ -69,6 +71,9 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
           },
         );
     _reservationService.addListener(_handleRequestsChanged);
+    _waitlistSub = _reservationService
+        .watchWaitlistChanges(widget.studentUid)
+        .listen((_) => _handleRequestsChanged(), onError: (Object _) {});
     _handleRequestsChanged();
     _clock = Timer.periodic(const Duration(minutes: 1), (_) {
       if (!mounted) return;
@@ -80,6 +85,7 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
   @override
   void dispose() {
     unawaited(_reservationSub?.cancel());
+    unawaited(_waitlistSub?.cancel());
     _clock?.cancel();
     _reservationService.removeListener(_handleRequestsChanged);
     super.dispose();
@@ -90,11 +96,12 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
   }
 
   Future<void> _loadWaitlist() async {
+    final revision = ++_waitlistRevision;
     try {
       final waitlistEntries = await _reservationService
           .getWaitlistEntriesForStudent(widget.studentUid);
 
-      if (!mounted) {
+      if (!mounted || revision != _waitlistRevision) {
         return;
       }
 
@@ -104,7 +111,7 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
         _waitlistLoadFailed = false;
       });
     } catch (_) {
-      if (!mounted) {
+      if (!mounted || revision != _waitlistRevision) {
         return;
       }
 
@@ -245,8 +252,8 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
         final activeLoans = loans.where((loan) => loan.isActive).toList()
           ..sort((a, b) => a.dueAt.compareTo(b.dueAt));
         final returnedLoans = loans.where((loan) => !loan.isActive).toList()
-          ..sort((a, b) => b.returnedAt!.compareTo(a.returnedAt!)); 
-        
+          ..sort((a, b) => b.returnedAt!.compareTo(a.returnedAt!));
+
         return SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -270,7 +277,7 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
               ),
               const SizedBox(height: 12),
               if (loanSnapshot.hasError)
-                 _MessageCard(
+                _MessageCard(
                   icon: Icons.error_outline,
                   message: 'Your loans could not be loaded.',
                   color: AppColors.csunRed,

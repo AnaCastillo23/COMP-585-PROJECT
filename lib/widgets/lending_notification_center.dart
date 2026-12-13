@@ -35,11 +35,13 @@ class LendingNotificationsPanel extends StatelessWidget {
     super.key,
     required this.feed,
     required this.onSeeMore,
+    required this.onOpen,
     this.isBottomSheet = false,
   });
 
   final LendingFeed feed;
   final VoidCallback onSeeMore;
+  final ValueChanged<LendingUpdate> onOpen;
   final bool isBottomSheet;
 
   @override
@@ -66,7 +68,9 @@ class LendingNotificationsPanel extends StatelessWidget {
                 Text('Notifications', style: theme.textTheme.titleLarge),
                 const SizedBox(height: 8),
                 const Divider(height: 1),
-                Flexible(child: _UpdatesList(feed: feed, limit: 3)),
+                Flexible(
+                  child: _UpdatesList(feed: feed, onOpen: onOpen, limit: 3),
+                ),
                 const Divider(height: 16),
                 SizedBox(
                   width: double.infinity,
@@ -167,7 +171,11 @@ class _LendingNotificationHistoryState
               ),
             ),
             Flexible(
-              child: _UpdatesList(feed: widget.feed, filter: _matches),
+              child: _UpdatesList(
+                feed: widget.feed,
+                filter: _matches,
+                onOpen: (update) => Navigator.of(context).pop(update),
+              ),
             ),
           ],
         ),
@@ -177,9 +185,15 @@ class _LendingNotificationHistoryState
 }
 
 class _UpdatesList extends StatelessWidget {
-  const _UpdatesList({required this.feed, this.filter, this.limit});
+  const _UpdatesList({
+    required this.feed,
+    required this.onOpen,
+    this.filter,
+    this.limit,
+  });
 
   final LendingFeed feed;
+  final ValueChanged<LendingUpdate> onOpen;
   final bool Function(LendingUpdate)? filter;
   final int? limit;
 
@@ -231,6 +245,8 @@ class _UpdatesList extends StatelessWidget {
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
             subtitle: Text('${update.message}\n${update.ageLabel(now)}'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => onOpen(update),
           );
         },
       );

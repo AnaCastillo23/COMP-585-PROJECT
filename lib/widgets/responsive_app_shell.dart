@@ -53,6 +53,9 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
   late final StreamSubscription<List<LendingUpdate>> _feedSubscription;
   late final FirestoreEquipmentService _studentEquipment;
   int _selectedIndex = 0;
+  String? _checkoutUnitId;
+  String? _checkoutLoanId;
+  Object? _checkoutFocus;
   _AccountAction? _accountPage;
   bool _showNotifications = false;
   bool _mobileNotificationsOpen = false;
@@ -186,11 +189,15 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
           ),
         ];
 
-  void _selectDestination(int index) => setState(() {
-    _selectedIndex = index;
-    _accountPage = null;
-    _showNotifications = false;
-  });
+  void _selectDestination(int index, {String? unitId, String? loanId}) =>
+      setState(() {
+        _selectedIndex = index;
+        _checkoutUnitId = unitId;
+        _checkoutLoanId = loanId;
+        _checkoutFocus = unitId == null ? null : Object();
+        _accountPage = null;
+        _showNotifications = false;
+      });
 
   Widget _selectedScreen() {
     final profile = widget.profile;
@@ -235,7 +242,11 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
 
     return switch (_selectedIndex) {
       1 => const ManageEquipmentScreen(),
-      2 => const CheckoutsScreen(),
+      2 => CheckoutsScreen(
+        key: ValueKey(_checkoutFocus),
+        initialUnitId: _checkoutUnitId,
+        focusLoanId: _checkoutLoanId,
+      ),
       _ => StaffDashboardScreen(userName: profile.name),
     };
   }
@@ -301,7 +312,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
   Future<void> _showMobileNotifications() async {
     _mobileNotificationsOpen = true;
     unawaited(_markRead());
-    final viewHistory = await showModalBottomSheet<bool>(
+    final result = await showModalBottomSheet<Object>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -312,22 +323,46 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
           feed: _feed,
           isBottomSheet: true,
           onSeeMore: () => Navigator.of(sheetContext).pop(true),
+          onOpen: (update) => Navigator.of(sheetContext).pop(update),
         ),
       ),
     );
     _mobileNotificationsOpen = false;
-    if (mounted && viewHistory == true) await _showNotificationHistory();
+    if (!mounted) return;
+    if (result == true) {
+      await _showNotificationHistory();
+    } else if (result is LendingUpdate) {
+      await _openUpdate(result);
+    }
   }
 
   Future<void> _showNotificationHistory() async {
     if (_showNotifications) setState(() => _showNotifications = false);
     _historyOpen = true;
     unawaited(_markRead());
-    await showDialog<void>(
+    final update = await showDialog<LendingUpdate>(
       context: context,
       builder: (_) => LendingNotificationHistory(feed: _feed),
     );
     _historyOpen = false;
+    if (mounted && update != null) await _openUpdate(update);
+  }
+
+  Future<void> _openUpdate(LendingUpdate update) async {
+    if (_role == UserRole.student) {
+      _selectDestination(2);
+    } else if (update.kind == LendingUpdateKind.pendingPickup) {
+      _selectDestination(0);
+      await openStaffReservations(
+        context: context,
+        equipmentService: FirestoreEquipmentService(),
+        reservationService: FirestoreReservationService.shared,
+        loans: LoanService(),
+        initialUnitId: update.unitId,
+      );
+    } else {
+      _selectDestination(2, unitId: update.unitId, loanId: update.loanId);
+    }
   }
 
   Widget _bell(VoidCallback onTap) => ValueListenableBuilder(
@@ -405,6 +440,7 @@ class _ResponsiveAppShellState extends State<ResponsiveAppShell> {
                     child: LendingNotificationsPanel(
                       feed: _feed,
                       onSeeMore: _showNotificationHistory,
+                      onOpen: _openUpdate,
                     ),
                   ),
                 ],

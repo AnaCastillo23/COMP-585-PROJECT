@@ -2,6 +2,8 @@ import 'package:comp_585_project/models/loan.dart';
 import 'package:comp_585_project/models/reservation.dart';
 import 'package:comp_585_project/models/user_role.dart';
 import 'package:comp_585_project/services/lending_notifications.dart';
+import 'package:comp_585_project/widgets/lending_notification_center.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -70,6 +72,8 @@ void main() {
       expect(student.single.kind, LendingUpdateKind.dueSoon);
       expect(staffBefore, isEmpty);
       expect(staffAfter.single.kind, LendingUpdateKind.overdue);
+      expect(staffAfter.single.unitId, 'EQ-1001');
+      expect(staffAfter.single.loanId, 'loan');
       expect(unreadLendingUpdates(staffAfter, student.single.at), 1);
     },
   );
@@ -91,5 +95,97 @@ void main() {
     );
     expect(updates.single.kind, LendingUpdateKind.returned);
     expect(updates.single.at, returnedAt);
+  });
+
+  testWidgets('staff badge clears and a notification hands off its unit', (
+    tester,
+  ) async {
+    final reservation = Reservation.create(
+      id: 'EQ-1002',
+      equipmentId: 'camera',
+      equipmentName: 'Camera',
+      studentUid: 'student',
+      reservedAt: now.subtract(const Duration(minutes: 1)),
+    );
+    final updates = buildLendingUpdates(
+      role: UserRole.staff,
+      loans: [],
+      holds: [reservation],
+      now: now,
+    );
+    final feed = ValueNotifier(
+      AsyncSnapshot.withData(ConnectionState.active, updates),
+    );
+    addTearDown(feed.dispose);
+    LendingUpdate? opened;
+    DateTime? seen;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => Column(
+              children: [
+                LendingNotificationBell(
+                  unread: unreadLendingUpdates(updates, seen),
+                  onPressed: () => setState(() => seen = updates.first.at),
+                ),
+                if (seen != null)
+                  LendingNotificationsPanel(
+                    feed: feed,
+                    onSeeMore: () {},
+                    onOpen: (update) => opened = update,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('Notifications (1 unread)'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Notifications (1 unread)'), findsNothing);
+    expect(find.byTooltip('Notifications'), findsOneWidget);
+    await tester.tap(find.text('Pickup pending'));
+    expect(opened?.kind, LendingUpdateKind.pendingPickup);
+    expect(opened?.unitId, 'EQ-1002');
+  });
+
+  testWidgets('notification history returns the tapped record', (tester) async {
+    final update = LendingUpdate(
+      kind: LendingUpdateKind.overdue,
+      title: 'Return overdue',
+      message: 'Camera · EQ-1001',
+      unitId: 'EQ-1001',
+      loanId: 'loan',
+      at: now,
+    );
+    final feed = ValueNotifier(
+      AsyncSnapshot.withData(ConnectionState.active, [update]),
+    );
+    addTearDown(feed.dispose);
+    LendingUpdate? tapped;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                tapped = await showDialog<LendingUpdate>(
+                  context: context,
+                  builder: (_) => LendingNotificationHistory(feed: feed),
+                );
+              },
+              child: const Text('See More'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('See More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Return overdue'));
+    await tester.pumpAndSettle();
+    expect(tapped, same(update));
   });
 }

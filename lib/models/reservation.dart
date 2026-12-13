@@ -11,6 +11,7 @@ class Reservation {
     required this.reservedAt,
     required this.pickupDeadline,
     required this.status,
+    this.category,
   });
 
   factory Reservation.create({
@@ -18,6 +19,7 @@ class Reservation {
     required String studentUid,
     required String equipmentId,
     required String equipmentName,
+    String? category,
     DateTime? reservedAt,
   }) {
     final createdAt = reservedAt ?? DateTime.now();
@@ -27,6 +29,7 @@ class Reservation {
       studentUid: studentUid,
       equipmentId: equipmentId,
       equipmentName: equipmentName,
+      category: category,
       reservedAt: createdAt,
       pickupDeadline: createdAt.add(const Duration(days: 1)),
       status: ReservationStatus.pendingPickup,
@@ -37,6 +40,7 @@ class Reservation {
   final String studentUid;
   final String equipmentId;
   final String equipmentName;
+  final String? category;
   final DateTime reservedAt;
   final DateTime pickupDeadline;
   final ReservationStatus status;
@@ -58,6 +62,7 @@ class Reservation {
       studentUid: studentUid,
       equipmentId: equipmentId,
       equipmentName: equipmentName,
+      category: data['category'] as String?,
       reservedAt: createdAt.toDate(),
     );
   }

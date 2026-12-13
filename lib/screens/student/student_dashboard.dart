@@ -41,6 +41,8 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
       widget.loanStream ?? const Stream<List<Loan>>.empty();
   StreamSubscription<List<Reservation>>? _reservationSub;
   StreamSubscription<List<Equipment>>? _inventorySub;
+  StreamSubscription<void>? _waitlistSub;
+  int _waitlistRevision = 0;
   Timer? _clock;
 
   List<Reservation> _reservations = [];
@@ -90,6 +92,9 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
           },
         );
     _reservationService.addListener(_handleRequestsChanged);
+    _waitlistSub = _reservationService
+        .watchWaitlistChanges(widget.studentUid)
+        .listen((_) => _handleRequestsChanged(), onError: (Object _) {});
     _handleRequestsChanged();
     _clock = Timer.periodic(const Duration(minutes: 1), (_) {
       if (!mounted) return;
@@ -102,6 +107,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
   void dispose() {
     unawaited(_reservationSub?.cancel());
     unawaited(_inventorySub?.cancel());
+    unawaited(_waitlistSub?.cancel());
     _clock?.cancel();
     _reservationService.removeListener(_handleRequestsChanged);
     super.dispose();
@@ -112,18 +118,21 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
   }
 
   Future<void> _loadWaitlist() async {
+    final revision = ++_waitlistRevision;
     try {
       final entries = await _reservationService.getWaitlistEntriesForStudent(
         widget.studentUid,
       );
-      if (mounted) {
+      if (mounted && revision == _waitlistRevision) {
         setState(() {
           _waitlistEntries = entries;
           _waitlistLoadFailed = false;
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _waitlistLoadFailed = true);
+      if (mounted && revision == _waitlistRevision) {
+        setState(() => _waitlistLoadFailed = true);
+      }
     }
   }
 
@@ -157,9 +166,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
 
         final activeLoans = loans
             .where(
-              (loan) =>
-                  loan.studentUid == widget.studentUid &&
-                  loan.isActive,
+              (loan) => loan.studentUid == widget.studentUid && loan.isActive,
             )
             .toList();
         final loanLoading =

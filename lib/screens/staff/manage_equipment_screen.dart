@@ -5,6 +5,7 @@ import '../../core/utils/lending_codes.dart';
 import '../../models/equipment.dart';
 import '../../services/equipment_service.dart';
 import '../../widgets/equipment_details_dialog.dart';
+import '../../widgets/staff_dialog_title.dart';
 import '../../widgets/equipment_image.dart';
 import '../../widgets/lending_qr.dart';
 import 'equipment_detail_screen.dart';
@@ -145,7 +146,7 @@ class _ManageEquipmentScreenState extends State<ManageEquipmentScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text('Delete ${item.name}?'),
+        title: StaffDialogTitle('Delete ${item.name}?'),
         backgroundColor: AppPalette.of(context).surface,
         surfaceTintColor: Colors.transparent,
         content: Text(

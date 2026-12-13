@@ -12,12 +12,16 @@ class LendingUpdate {
     required this.title,
     required this.message,
     required this.at,
+    this.unitId,
+    this.loanId,
   });
 
   final LendingUpdateKind kind;
   final String title;
   final String message;
   final DateTime at;
+  final String? unitId;
+  final String? loanId;
 
   int ageInHours(DateTime now) => now.difference(at).inHours.clamp(0, 87600);
 
@@ -58,6 +62,7 @@ List<LendingUpdate> buildLendingUpdates({
           message:
               '${hold.equipmentName} · ${hold.id}. Pickup by ${date(hold.pickupDeadline)}.',
           at: hold.reservedAt,
+          unitId: hold.id,
         ),
   ];
   for (final loan in loans) {
@@ -69,6 +74,8 @@ List<LendingUpdate> buildLendingUpdates({
             title: 'Rental returned',
             message: '${loan.equipmentName} · ${loan.unitId} was returned.',
             at: returned,
+            unitId: loan.unitId,
+            loanId: loan.id,
           ),
         );
       }
@@ -89,6 +96,8 @@ List<LendingUpdate> buildLendingUpdates({
           at: transition.isBefore(loan.checkedOutAt)
               ? loan.checkedOutAt
               : transition,
+          unitId: loan.unitId,
+          loanId: loan.id,
         ),
       );
     }

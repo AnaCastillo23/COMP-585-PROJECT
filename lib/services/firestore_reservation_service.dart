@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
+import '../core/utils/lending_category.dart';
 import '../models/reservation.dart';
 import '../models/waitlist_entry.dart';
+import 'category_lending_store.dart';
 import 'equipment_service.dart';
 import 'firestore_waitlist_store.dart';
 import 'ready_waitlist_pickups.dart';
@@ -24,25 +28,38 @@ class FirestoreReservationService extends ChangeNotifier
       _db.collection('reservationSlots');
 
   late final _waitlist = FirestoreWaitlistStore(_db);
-
-  DocumentReference<Map<String, dynamic>> _key(
-    String uid,
-    String equipmentId,
-  ) => _db
-      .collection('studentReservationKeys')
-      .doc(uid)
-      .collection('equipment')
-      .doc(equipmentId);
+  late final _categories = CategoryLendingStore(_db);
 
   static bool _isActive(Object? created, DateTime now) =>
       created is Timestamp &&
       now.isBefore(created.toDate().add(const Duration(hours: 24)));
+
+  Future<void> _checkCategoryAvailability(
+    DocumentReference<Map<String, dynamic>> equipment,
+    String studentUid, {
+    required bool studentFacing,
+  }) async {
+    final model = (await equipment.get(const GetOptions(source: Source.server)))
+        .data();
+    final category = model?['category'];
+    if (category is! String) {
+      throw const ReservationServiceException(
+        'This item is no longer in the catalog.',
+      );
+    }
+    await _categories.checkAvailability(
+      uid: studentUid,
+      category: lendingCategory(category),
+      studentFacing: studentFacing,
+    );
+  }
 
   @override
   Future<Reservation> createReservation({
     required String studentUid,
     required String equipmentId,
     required String equipmentName,
+    String? category,
   }) => _reserve(studentUid: studentUid, equipmentId: equipmentId);
 
   /// Staff-only view of the next queues that can be served. Actual allocation
@@ -61,22 +78,33 @@ class FirestoreReservationService extends ChangeNotifier
                   ),
               ],
             );
-    final queues = _waitlist.entries.snapshots().map((snapshot) {
-      final counts = <String, int>{};
-      for (final doc in snapshot.docs) {
+    final queues = _waitlist.watchActiveForStaff().map((members) {
+      final byEquipment =
+          <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
+      for (final doc in members) {
         final id = doc.data()['equipmentId'];
         if (id is String && id.isNotEmpty) {
-          counts.update(id, (currentCount) => currentCount + 1, ifAbsent: () => 1);
+          (byEquipment[id] ??= []).add(doc);
         }
       }
-      return counts;
+      return byEquipment.map((id, entries) {
+        entries.sort(FirestoreWaitlistStore.compareEntries);
+        final uid = entries.first.data()['studentRefId'];
+        return MapEntry<String, WaitlistQueue>(id, (
+          count: entries.length,
+          nextStudentUid: uid is String ? uid : null,
+        ));
+      });
     });
     return combineReadyWaitlistPickups(stock, queues);
   }
 
   /// Staff offers the earliest waiting student the next available unit.
   /// The reservation replaces the queue entry in the same transaction.
-  Future<Reservation> offerNextPickup(String equipmentId) async {
+  Future<Reservation> offerNextPickup(
+    String equipmentId, {
+    String? expectedStudentUid,
+  }) async {
     final queue = await _waitlist.orderedForStaff(equipmentId);
     if (queue.isEmpty) {
       throw const ReservationServiceException(
@@ -84,11 +112,13 @@ class FirestoreReservationService extends ChangeNotifier
       );
     }
     final next = queue.first;
-    return _reserve(
-      studentUid: next.data()['studentRefId'] as String,
-      equipmentId: equipmentId,
-      offer: next,
-    );
+    final uid = next.data()['studentRefId'] as String;
+    if (expectedStudentUid != null && expectedStudentUid != uid) {
+      throw const ReservationServiceException(
+        'The queue has changed. Review the next student and try again.',
+      );
+    }
+    return _reserve(studentUid: uid, equipmentId: equipmentId, offer: next);
   }
 
   Future<Reservation> _reserve({
@@ -100,6 +130,13 @@ class FirestoreReservationService extends ChangeNotifier
       throw const ReservationServiceException('Sign in to reserve equipment.');
     }
     final equipmentRef = _db.collection('equipment').doc(equipmentId);
+    // Explain an existing loan or hold before checking stock or trying a
+    // transaction. SDK transaction failures can hide the underlying reason.
+    await _checkCategoryAvailability(
+      equipmentRef,
+      studentUid,
+      studentFacing: offer == null,
+    );
     final units = await _db
         .collection('equipmentUnits')
         .where('equipmentId', isEqualTo: equipmentId)
@@ -121,37 +158,46 @@ class FirestoreReservationService extends ChangeNotifier
             )
             .toList()
           ..sort((a, b) => a.id.compareTo(b.id));
-    final keyRef = _key(studentUid, equipmentId);
     final waitRef = _waitlist.entry(equipmentId, studentUid);
 
     for (final candidate in candidates) {
       final slotRef = _slots.doc(candidate.id);
       final holdRef = _holds.doc(candidate.id);
       final saved = await _db.runTransaction<Reservation?>((tx) async {
-        final key = (await tx.get(keyRef)).data();
-        final previousId = key?['unitId'];
-        final previousCreatedAt = key?['createdAt'];
+        await _categories.requireReady(tx);
         final at = DateTime.now();
-        if (previousId is String && _isActive(previousCreatedAt, at)) {
-          final previousSlot = (await tx.get(_slots.doc(previousId))).data();
-          if (previousSlot?['createdAt'] == previousCreatedAt) {
-            throw const ReservationServiceException(
-              'You already have an active reservation for this item.',
-            );
-          }
+        final model = (await tx.get(equipmentRef)).data();
+        final name = model?['name'];
+        final catalogCategory = model?['category'];
+        if (name is! String || catalogCategory is! String) {
+          throw const ReservationServiceException(
+            'This item is no longer in the catalog.',
+          );
         }
+        final category = lendingCategory(catalogCategory);
+        final access = await _categories.readAccess(
+          tx,
+          uid: studentUid,
+          category: category,
+          studentFacing: offer == null,
+        );
         final wait = await tx.get(waitRef);
         if (offer != null &&
             (!wait.exists ||
                 wait.id != offer.id ||
-                wait.data()?['createdAt'] != offer.data()['createdAt'])) {
+                wait.data()?['createdAt'] != offer.data()['createdAt'] ||
+                access.passId == null ||
+                wait.data()?['passId'] != access.passId)) {
           throw const ReservationServiceException(
             'The waitlist changed. Refresh and try again.',
           );
         }
-        if (offer == null && wait.exists) {
+        if (offer == null &&
+            access.passId != null &&
+            wait.data()?['passId'] == access.passId) {
           throw const ReservationServiceException(
-            'You are already on the waitlist for this item.',
+            'You are already waiting for this model. '
+            'Staff will offer its next available pickup.',
           );
         }
         final unit = (await tx.get(candidate.reference)).data();
@@ -161,16 +207,11 @@ class FirestoreReservationService extends ChangeNotifier
             _isActive(slot?['createdAt'], at)) {
           return null; // The next eligible unit may still be free.
         }
-        final name = (await tx.get(equipmentRef)).data()?['name'];
-        if (name is! String) {
-          throw const ReservationServiceException(
-            'This item is no longer in the catalog.',
-          );
-        }
         tx.set(holdRef, {
           'studentUid': studentUid,
           'equipmentId': equipmentId,
           'equipmentName': name,
+          'category': category,
           'unitId': candidate.id,
           'createdAt': FieldValue.serverTimestamp(),
         });
@@ -178,16 +219,18 @@ class FirestoreReservationService extends ChangeNotifier
           'equipmentId': equipmentId,
           'createdAt': FieldValue.serverTimestamp(),
         });
-        tx.set(keyRef, {
-          'unitId': candidate.id,
-          'createdAt': FieldValue.serverTimestamp(),
-        });
-        if (offer != null) _waitlist.removeInTransaction(tx, wait);
+        _categories.writeClaim(
+          tx,
+          access,
+          kind: 'hold',
+          targetId: candidate.id,
+        );
         return Reservation.create(
           id: candidate.id,
           studentUid: studentUid,
           equipmentId: equipmentId,
           equipmentName: name,
+          category: category,
           reservedAt: at,
         );
       });
@@ -252,19 +295,17 @@ class FirestoreReservationService extends ChangeNotifier
     required String studentUid,
     required String equipmentId,
     required String equipmentName,
+    String? category,
   }) async {
     if (studentUid.isEmpty || equipmentId.isEmpty) {
       throw const ReservationServiceException('Sign in to join a waitlist.');
     }
-    final holds = await getReservationsForStudent(studentUid);
     final now = DateTime.now();
-    if (holds.any(
-      (hold) => hold.equipmentId == equipmentId && !hold.isExpiredAt(now),
-    )) {
-      throw const ReservationServiceException(
-        'You already have a pickup hold for this item.',
-      );
-    }
+    await _checkCategoryAvailability(
+      _db.collection('equipment').doc(equipmentId),
+      studentUid,
+      studentFacing: true,
+    );
     await _waitlist.add(equipmentId, studentUid);
     notifyListeners();
     try {
@@ -287,6 +328,22 @@ class FirestoreReservationService extends ChangeNotifier
   @override
   Future<List<WaitlistEntry>> getWaitlistEntriesForStudent(String studentUid) =>
       _waitlist.forStudent(studentUid);
+
+  @override
+  Stream<void> watchWaitlistChanges(String studentUid) =>
+      Stream.multi((output) {
+        final locks = _categories
+            .locks(studentUid)
+            .snapshots()
+            .listen((_) => output.add(null), onError: output.addError);
+        final memberships = _waitlist.entries
+            .where('studentRefId', isEqualTo: studentUid)
+            .snapshots()
+            .listen((_) => output.add(null), onError: output.addError);
+        output.onCancel = () async {
+          await Future.wait([locks.cancel(), memberships.cancel()]);
+        };
+      });
 
   @override
   Future<void> leaveWaitlist(WaitlistEntry entry) async {

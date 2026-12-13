@@ -55,7 +55,8 @@ Future<String?> scanLendingCode(
   BuildContext context,
   LendingCodeKind kind,
 ) async {
-  final supported = kIsWeb ||
+  final supported =
+      kIsWeb ||
       const {
         TargetPlatform.android,
         TargetPlatform.iOS,
@@ -83,8 +84,10 @@ Future<String?> scanLendingCode(
     fullscreenDialog: true,
     builder: (_) => _ScanPage(kind: kind),
   );
-  final result =
-      await Navigator.of(context, rootNavigator: true).push<String>(route);
+  final result = await Navigator.of(
+    context,
+    rootNavigator: true,
+  ).push<String>(route);
   await route.completed;
   return result;
 }
@@ -99,8 +102,14 @@ class _ScanPage extends StatefulWidget {
 }
 
 class _ScanPageState extends State<_ScanPage> {
-  final _controller = MobileScannerController(
-    formats: const [BarcodeFormat.qrCode],
+  late final _controller = MobileScannerController(
+    formats: [
+      BarcodeFormat.qrCode,
+      if (widget.kind == LendingCodeKind.unit) ...[
+        BarcodeFormat.code128,
+        BarcodeFormat.code39,
+      ],
+    ],
   );
   bool _finishing = false;
   bool _wrongCode = false;
@@ -133,7 +142,13 @@ class _ScanPageState extends State<_ScanPage> {
 
     for (final barcode in capture.barcodes) {
       final raw = barcode.rawValue;
-      final id = raw == null ? null : widget.kind.decode(raw);
+      final id = raw == null
+          ? null
+          : widget.kind.decode(raw) ??
+                (widget.kind == LendingCodeKind.unit &&
+                        barcode.format != BarcodeFormat.qrCode
+                    ? completeUnitId(raw)
+                    : null);
       if (id != null) {
         await _finish(id);
         return;
@@ -145,10 +160,12 @@ class _ScanPageState extends State<_ScanPage> {
 
   @override
   Widget build(BuildContext context) {
-    final label = widget.kind.label;
+    final label = widget.kind == LendingCodeKind.unit
+        ? 'equipment QR code or barcode'
+        : 'student QR code';
     return Scaffold(
       appBar: AppBar(
-        title: Text('Scan $label QR'),
+        title: Text('Scan $label'),
         leading: IconButton(
           tooltip: 'Return to manual entry',
           onPressed: _finishing ? null : () => _finish(),
@@ -179,8 +196,8 @@ class _ScanPageState extends State<_ScanPage> {
                     _finishing
                         ? 'Closing camera…'
                         : _wrongCode
-                            ? 'This is not a recognized $label QR code.'
-                            : 'Point the camera at the $label QR code.',
+                        ? 'This is not a recognized $label.'
+                        : 'Point the camera at the $label.',
                     textAlign: TextAlign.center,
                   ),
                 ],

@@ -135,6 +135,7 @@ void main() {
           body: MyRentalsScreen(
             reservationService: service,
             studentUid: 'student-1',
+            loanStream: Stream.value(const <Loan>[]),
           ),
         ),
       ),
@@ -177,6 +178,7 @@ void main() {
           body: MyRentalsScreen(
             reservationService: service,
             studentUid: 'student-1',
+            loanStream: Stream.value(const <Loan>[]),
           ),
         ),
       ),

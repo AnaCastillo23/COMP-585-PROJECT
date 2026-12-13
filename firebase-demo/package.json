@@ -4,10 +4,12 @@
   "type": "module",
   "scripts": {
     "seed": "node seed.mjs",
-    "test": "node --test lending.rules.test.mjs"
+    "test": "node --test lending.rules.test.mjs lending-migration.test.mjs",
+    "migrate:categories": "node migrate-lending-categories.mjs"
   },
   "dependencies": {
     "@firebase/rules-unit-testing": "6.0.0",
-    "firebase": "13.4.0"
+    "@google-cloud/firestore": "9.4.1",
+    "firebase": "13.5.0"
   }
 }
