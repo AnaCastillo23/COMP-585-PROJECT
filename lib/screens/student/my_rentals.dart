@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../models/loan.dart';
+import '../../models/rental_focus.dart';
 import '../../models/reservation.dart';
 import '../../models/waitlist_entry.dart';
 import '../../services/reservation_service.dart';
@@ -14,11 +15,16 @@ class MyRentalsScreen extends StatefulWidget {
     super.key,
     this.reservationService,
     this.loanStream,
+    this.focus,
+    this.focusRequest,
     this.studentUid = 'prototype-student',
   });
 
   final ReservationService? reservationService;
   final Stream<List<Loan>>? loanStream;
+  final RentalFocus? focus;
+  // A new request can bring the same card back into view after user scrolling.
+  final Object? focusRequest;
 
   // Firebase Auth UID used to scope this student's loans.
   final String studentUid;
@@ -42,6 +48,8 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
   bool _reservationLoadFailed = false;
   bool _loadingWaitlist = true;
   bool _waitlistLoadFailed = false;
+  final _focusedCard = GlobalKey(debugLabel: 'focused-rental-card');
+  RentalFocus? _revealedFocus;
 
   @override
   void initState() {
@@ -80,6 +88,15 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
       setState(() {});
       if (_waitlistEntries.isNotEmpty) _handleRequestsChanged();
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant MyRentalsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focus != widget.focus ||
+        oldWidget.focusRequest != widget.focusRequest) {
+      _revealedFocus = null;
+    }
   }
 
   @override
@@ -214,6 +231,48 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
     }
   }
 
+  Widget _reveal(RentalFocus entry, Widget card) {
+    if (widget.focus != entry) return card;
+
+    // A direct link may render before its stream emits. Scroll once when the
+    // matching card actually mounts, not on every countdown or data refresh.
+    if (_revealedFocus != entry) {
+      _revealedFocus = entry;
+      final request = widget.focusRequest;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            widget.focus != entry ||
+            widget.focusRequest != request) {
+          return;
+        }
+        final target = _focusedCard.currentContext;
+        if (target == null) return;
+        unawaited(
+          Scrollable.ensureVisible(
+            target,
+            alignment: 0.08,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      });
+    }
+
+    return Semantics(
+      key: _focusedCard,
+      container: true,
+      selected: true,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: Border.all(color: AppPalette.of(context).accent, width: 2),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: card,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
@@ -253,6 +312,23 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
           ..sort((a, b) => a.dueAt.compareTo(b.dueAt));
         final returnedLoans = loans.where((loan) => !loan.isActive).toList()
           ..sort((a, b) => b.returnedAt!.compareTo(a.returnedAt!));
+        final focus = widget.focus;
+        final missingFocus =
+            focus != null &&
+            (switch (focus.kind) {
+              RentalEntryKind.loan =>
+                loansLoaded &&
+                    !loanSnapshot.hasError &&
+                    !loans.any((loan) => loan.id == focus.id),
+              RentalEntryKind.pickup =>
+                !_loadingReservations &&
+                    !_reservationLoadFailed &&
+                    !pendingReservations.any((hold) => hold.id == focus.id),
+              RentalEntryKind.waitlist =>
+                !_loadingWaitlist &&
+                    !_waitlistLoadFailed &&
+                    !sortedWaitlistEntries.any((entry) => entry.id == focus.id),
+            });
 
         return SingleChildScrollView(
           padding: const EdgeInsets.all(24),
@@ -270,6 +346,16 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
                 'Waitlisted items show your current queue position.',
                 style: TextStyle(color: AppPalette.of(context).muted),
               ),
+              if (missingFocus) ...[
+                const SizedBox(height: 14),
+                _MessageCard(
+                  icon: Icons.info_outline,
+                  message:
+                      'That entry is no longer listed in this section. '
+                      'Check your current activity below.',
+                  color: AppPalette.of(context).muted,
+                ),
+              ],
               const SizedBox(height: 24),
               Text(
                 'Checked Out',
@@ -296,7 +382,10 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
                 )
               else
                 for (final loan in activeLoans) ...[
-                  _LoanCard(loan: loan),
+                  _reveal((
+                    kind: RentalEntryKind.loan,
+                    id: loan.id,
+                  ), _LoanCard(loan: loan)),
                   const SizedBox(height: 14),
                 ],
               const SizedBox(height: 28),
@@ -321,9 +410,12 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
                 )
               else
                 for (final reservation in pendingReservations) ...[
-                  _ReservationCard(
-                    reservation: reservation,
-                    onDetails: () => _showReservationDetails(reservation),
+                  _reveal(
+                    (kind: RentalEntryKind.pickup, id: reservation.id),
+                    _ReservationCard(
+                      reservation: reservation,
+                      onDetails: () => _showReservationDetails(reservation),
+                    ),
                   ),
                   const SizedBox(height: 14),
                 ],
@@ -346,9 +438,12 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
                 )
               else
                 for (final entry in sortedWaitlistEntries) ...[
-                  _WaitlistCard(
-                    entry: entry,
-                    onDetails: () => _showWaitlistDetails(entry),
+                  _reveal(
+                    (kind: RentalEntryKind.waitlist, id: entry.id),
+                    _WaitlistCard(
+                      entry: entry,
+                      onDetails: () => _showWaitlistDetails(entry),
+                    ),
                   ),
                   const SizedBox(height: 14),
                 ],
@@ -367,7 +462,10 @@ class _MyRentalsScreenState extends State<MyRentalsScreen> {
                   )
                 else
                   for (final loan in returnedLoans) ...[
-                    _LoanCard(loan: loan),
+                    _reveal((
+                      kind: RentalEntryKind.loan,
+                      id: loan.id,
+                    ), _LoanCard(loan: loan)),
                     const SizedBox(height: 14),
                   ],
               ],
@@ -621,6 +719,10 @@ class _LoanCard extends StatelessWidget {
                   fontSize: 13,
                 ),
               ),
+              if (isActive) ...[
+                const SizedBox(height: 4),
+                Text('Due ${_formatDateTime(loan.dueAt)}'),
+              ],
               const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.symmetric(

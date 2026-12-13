@@ -153,6 +153,33 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Personal dismissal preferences, not access to the underlying rental.
+    match /users/{userId}/notificationDismissals/{entryId} {
+      function isOwner() {
+        return isSignedIn() && request.auth.uid == userId;
+      }
+
+      function validCursor() {
+        let next = request.resource.data;
+        return next.keys().hasOnly(['through']) && next.through is timestamp
+          && next.through <= request.time;
+      }
+
+      function validDismissal() {
+        let next = request.resource.data;
+        return entryId.matches('event_[A-Za-z0-9_-]{1,512}')
+          && next.keys().hasOnly(['dismissed']) && next.dismissed == true;
+      }
+
+      allow read: if isOwner();
+      allow create: if isOwner() &&
+        ((entryId == 'clearAll' && validCursor()) || validDismissal());
+      allow update: if isOwner() &&
+        ((entryId == 'clearAll' && validCursor()
+          && request.resource.data.through >= resource.data.through) || validDismissal());
+      allow delete: if false;
+    }
+
     match /equipment/{typeId} {
       allow read: if isSignedIn();
       allow create, update: if isStaff()

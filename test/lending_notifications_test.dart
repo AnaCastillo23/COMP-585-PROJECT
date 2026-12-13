@@ -1,4 +1,5 @@
 import 'package:comp_585_project/models/loan.dart';
+import 'package:comp_585_project/models/rental_focus.dart';
 import 'package:comp_585_project/models/reservation.dart';
 import 'package:comp_585_project/models/user_role.dart';
 import 'package:comp_585_project/services/lending_notifications.dart';
@@ -42,6 +43,10 @@ void main() {
         LendingUpdateKind.pendingPickup,
         LendingUpdateKind.dueSoon,
       ]);
+      expect(records.map((record) => record.studentRentalFocus), [
+        (kind: RentalEntryKind.pickup, id: 'EQ-1002'),
+        (kind: RentalEntryKind.loan, id: 'loan'),
+      ]);
       expect(unreadLendingUpdates(records, null), 2);
       expect(unreadLendingUpdates(records, seen), 1);
       expect(unreadLendingUpdates(records, records.first.at), 0);
@@ -74,6 +79,10 @@ void main() {
       expect(staffAfter.single.kind, LendingUpdateKind.overdue);
       expect(staffAfter.single.unitId, 'EQ-1001');
       expect(staffAfter.single.loanId, 'loan');
+      expect(staffAfter.single.studentRentalFocus, (
+        kind: RentalEntryKind.loan,
+        id: 'loan',
+      ));
       expect(unreadLendingUpdates(staffAfter, student.single.at), 1);
     },
   );
@@ -95,6 +104,21 @@ void main() {
     );
     expect(updates.single.kind, LendingUpdateKind.returned);
     expect(updates.single.at, returnedAt);
+    expect(updates.single.studentRentalFocus, (
+      kind: RentalEntryKind.loan,
+      id: 'loan',
+    ));
+  });
+
+  test('loan alerts without a record ID fall back to the My Rentals list', () {
+    final update = LendingUpdate(
+      kind: LendingUpdateKind.dueSoon,
+      title: 'Return due soon',
+      message: 'Camera',
+      at: now,
+      unitId: 'EQ-1001',
+    );
+    expect(update.studentRentalFocus, isNull);
   });
 
   testWidgets('staff badge clears and a notification hands off its unit', (

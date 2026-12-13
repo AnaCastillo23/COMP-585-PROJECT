@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/mock_data.dart';
+import '../../models/rental_focus.dart';
 import '../../services/reservation_service.dart';
 import 'equipment_catalog.dart';
 import 'my_rentals.dart';
@@ -119,6 +120,7 @@ class _TutorialDemoScreenState extends State<TutorialDemoScreen> {
 
   int _stepIndex = 0;
   int _tab = 0;
+  RentalFocus? _rentalFocus;
 
   bool _visitedBrowse = false;
   bool _visitedRentals = false;
@@ -172,9 +174,10 @@ class _TutorialDemoScreenState extends State<TutorialDemoScreen> {
     });
   }
 
-  void _selectTab(int index) {
+  void _selectTab(int index, {RentalFocus? rentalFocus}) {
     setState(() {
       _tab = index;
+      _rentalFocus = rentalFocus;
       if (index == 1) _visitedBrowse = true;
       if (index == 2) _visitedRentals = true;
     });
@@ -201,6 +204,7 @@ class _TutorialDemoScreenState extends State<TutorialDemoScreen> {
         loanStream: Stream.value(mockLoans),
         reservationService: _service,
         onBrowseAll: () => _selectTab(1),
+        onOpenRental: (focus) => _selectTab(2, rentalFocus: focus),
       ),
       1 => EquipmentCatalogScreen(
         studentUid: _studentUid,
@@ -210,6 +214,7 @@ class _TutorialDemoScreenState extends State<TutorialDemoScreen> {
         studentUid: _studentUid,
         loanStream: Stream.value(mockLoans),
         reservationService: _service,
+        focus: _rentalFocus,
       ),
     };
   }
