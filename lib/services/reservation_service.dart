@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/utils/lending_category.dart';
 import '../models/reservation.dart';
 import '../models/waitlist_entry.dart';
 
@@ -10,12 +11,14 @@ abstract interface class ReservationService implements Listenable {
     required String studentUid,
     required String equipmentId,
     required String equipmentName,
+    String? category,
   });
 
   Future<WaitlistEntry> joinWaitlist({
     required String studentUid,
     required String equipmentId,
     required String equipmentName,
+    String? category,
   });
 
   Future<List<Reservation>> getReservationsForStudent(String studentUid);
@@ -29,6 +32,7 @@ abstract interface class ReservationService implements Listenable {
   Future<void> cancelReservation(Reservation reservation);
 
   Future<List<WaitlistEntry>> getWaitlistEntriesForStudent(String studentUid);
+  Stream<void> watchWaitlistChanges(String studentUid);
 
   Future<void> leaveWaitlist(WaitlistEntry entry);
 }
@@ -60,6 +64,7 @@ class InMemoryReservationService extends ChangeNotifier
   final List<Reservation> _reservations = [];
   final List<WaitlistEntry> _waitlistEntries = [];
   final Map<String, int> _waitlistCounts;
+  final _categoryByModel = <String, String>{};
 
   int _nextReservationId = 1;
   int _nextWaitlistId = 1;
@@ -69,13 +74,16 @@ class InMemoryReservationService extends ChangeNotifier
     required String studentUid,
     required String equipmentId,
     required String equipmentName,
+    String? category,
   }) async {
     final currentTime = _clock();
+    final group = _registerCategory(equipmentId, category);
 
     _throwIfStudentAlreadyRequestedEquipment(
       studentUid: studentUid,
       equipmentId: equipmentId,
       currentTime: currentTime,
+      category: group,
     );
 
     final reservation = Reservation.create(
@@ -83,10 +91,21 @@ class InMemoryReservationService extends ChangeNotifier
       studentUid: studentUid,
       equipmentId: equipmentId,
       equipmentName: equipmentName,
+      category: group,
       reservedAt: currentTime,
     );
 
     _reservations.add(reservation);
+    final superseded = _waitlistEntries
+        .where(
+          (entry) =>
+              entry.studentUid == studentUid &&
+              _categoryByModel[entry.equipmentId] == group,
+        )
+        .toList();
+    for (final entry in superseded) {
+      _removeQueuePosition(entry);
+    }
     notifyListeners();
 
     return reservation;
@@ -97,6 +116,7 @@ class InMemoryReservationService extends ChangeNotifier
     required String studentUid,
     required String equipmentId,
     required String equipmentName,
+    String? category,
   }) async {
     final currentTime = _clock();
 
@@ -104,6 +124,7 @@ class InMemoryReservationService extends ChangeNotifier
       studentUid: studentUid,
       equipmentId: equipmentId,
       currentTime: currentTime,
+      category: _registerCategory(equipmentId, category),
     );
 
     final position = (_waitlistCounts[equipmentId] ?? 0) + 1;
@@ -185,10 +206,14 @@ class InMemoryReservationService extends ChangeNotifier
 
   @override
   Future<void> leaveWaitlist(WaitlistEntry entry) async {
+    if (_removeQueuePosition(entry)) notifyListeners();
+  }
+
+  bool _removeQueuePosition(WaitlistEntry entry) {
     final index = _waitlistEntries.indexWhere(
       (e) => e.id == entry.id && e.studentUid == entry.studentUid,
     );
-    if (index < 0) return;
+    if (index < 0) return false;
     final removed = _waitlistEntries.removeAt(index);
     for (var i = 0; i < _waitlistEntries.length; i++) {
       final e = _waitlistEntries[i];
@@ -206,18 +231,27 @@ class InMemoryReservationService extends ChangeNotifier
     }
     final count = _waitlistCounts[entry.equipmentId] ?? 0;
     if (count > 0) _waitlistCounts[entry.equipmentId] = count - 1;
-    notifyListeners();
+    return true;
   }
+
+  @override
+  Stream<void> watchWaitlistChanges(String studentUid) => const Stream.empty();
+
+  String _registerCategory(String equipmentId, String? category) =>
+      _categoryByModel[equipmentId] ??= lendingCategory(
+        category ?? equipmentId,
+      );
 
   void _throwIfStudentAlreadyRequestedEquipment({
     required String studentUid,
     required String equipmentId,
     required DateTime currentTime,
+    required String category,
   }) {
     final hasActiveReservation = _reservations.any(
       (reservation) =>
           reservation.studentUid == studentUid &&
-          reservation.equipmentId == equipmentId &&
+          reservation.category == category &&
           reservation.status == ReservationStatus.pendingPickup &&
           !reservation.isExpiredAt(currentTime),
     );

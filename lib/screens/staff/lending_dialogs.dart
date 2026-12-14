@@ -5,12 +5,15 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/lending_codes.dart';
+import '../../core/utils/lending_category.dart';
 import '../../models/equipment.dart';
 import '../../models/loan.dart';
 import '../../models/reservation.dart';
 import '../../services/equipment_service.dart';
 import '../../services/loan_service.dart';
+import '../../services/reservation_service.dart';
 import '../../widgets/lending_qr.dart';
+import '../../widgets/staff_dialog_title.dart';
 
 Future<bool?> showNewCheckoutDialog({
   required BuildContext context,
@@ -33,11 +36,14 @@ Future<void> showQuickReturnFlow({
   required BuildContext context,
   required StaffLendingService loans,
   LendingScanner scan = scanLendingCode,
+  Loan? initialLoan,
 }) async {
-  final loan = await showDialog<Loan>(
-    context: context,
-    builder: (_) => _ReturnPicker(loans: loans, scan: scan),
-  );
+  final loan =
+      initialLoan ??
+      await showDialog<Loan>(
+        context: context,
+        builder: (_) => _ReturnPicker(loans: loans, scan: scan),
+      );
   if (loan == null || !context.mounted) return;
   final returned = await showDialog<bool>(
     context: context,
@@ -50,8 +56,11 @@ Future<void> showQuickReturnFlow({
   }
 }
 
-String _errorMessage(Object error, String fallback) =>
-    error is StateError ? error.message.toString() : fallback;
+String _errorMessage(Object error, String fallback) => switch (error) {
+  StateError() => error.message.toString(),
+  ReservationServiceException() => error.message,
+  _ => fallback,
+};
 
 class _CheckoutDialog extends StatefulWidget {
   const _CheckoutDialog({
@@ -82,13 +91,16 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
   bool _saving = false;
   bool _suggestionsFailed = false;
   String? _error;
+  String? _checkoutSummary;
+  final _completedCategories = <String>{};
   List<StudentInfo> _suggestions = const [];
 
   StudentInfo? _student;
-  String? _selectedId;
+  final _selectedIds = <String>{};
   String _category = '';
   Stream<List<Equipment>>? _inventory;
   Stream<List<Reservation>>? _holds;
+  Stream<List<Loan>>? _loans;
 
   @override
   void initState() {
@@ -177,7 +189,9 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
         _suggestions = const [];
         _inventory = widget.equipment.watchEquipment(includeImages: false);
         _holds = widget.loans.watchCheckoutHolds();
-        _selectedId = preselectedUnit;
+        _loans = widget.loans.watchActiveLoans();
+        _selectedIds.clear();
+        if (preselectedUnit != null) _selectedIds.add(preselectedUnit);
         _search.text = preselectedUnit ?? '';
         _category = '';
       });
@@ -206,8 +220,10 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
     setState(() {
       _student = null;
       _error = null;
+      _checkoutSummary = null;
+      _completedCategories.clear();
       _suggestionsFailed = false;
-      _selectedId = null;
+      _selectedIds.clear();
       _category = '';
       _id.clear();
       _search.clear();
@@ -221,13 +237,35 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
     setState(() {
       _category = '';
       _search.text = id;
-      final eligible = choices.any((choice) => choice.unit.id == id);
-      _selectedId = eligible ? id : null;
-      _error = eligible ? null : '$id is not available for this student.';
+      final choice = choices
+          .where((choice) => choice.unit.id == id)
+          .firstOrNull;
+      if (choice != null) {
+        _select(choice, choices);
+      } else {
+        _error = '$id is not available for this student.';
+      }
     });
   }
 
-  Future<void> _confirm(_Choice choice) async {
+  void _select(_Choice choice, List<_Choice> choices, {bool toggle = false}) {
+    _error = null;
+    final id = choice.unit.id;
+    final category = lendingCategory(choice.item.category);
+    if (_selectedIds.contains(id)) {
+      if (toggle) _selectedIds.remove(id);
+    } else if (choices.any(
+      (other) =>
+          _selectedIds.contains(other.unit.id) &&
+          lendingCategory(other.item.category) == category,
+    )) {
+      _error = 'An item from $category is already selected.';
+    } else {
+      _selectedIds.add(id);
+    }
+  }
+
+  Future<void> _confirm(List<_Choice> choices, {bool addMore = false}) async {
     final student = _student;
     if (_saving || student == null) return;
     setState(() {
@@ -235,41 +273,129 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
       _error = null;
     });
     try {
-      await widget.loans.checkOut(
+      final items = {for (final choice in choices) choice.item.id: choice.item}
+          .values
+          .toList();
+      final waitlisted = await Future.wait([
+        for (final item in items)
+          widget.loans.hasOtherWaitlistedStudents(item.id, student.uid),
+      ]);
+      if (!mounted) return;
+      final queuedNames = [
+        for (var i = 0; i < items.length; i++)
+          if (waitlisted[i]) items[i].name,
+      ];
+      if (queuedNames.isNotEmpty) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            scrollable: true,
+            title: const StaffDialogTitle('Equipment has a waitlist'),
+            content: Text(
+              'Other students are waiting for ${queuedNames.join(', ')}. '
+              'Those students will keep their spots in line. '
+              'This borrower’s waitlist entries in the selected categories will be removed.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: const Text('Go back'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: const Text('Continue checkout'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || proceed != true) return;
+      }
+      await widget.loans.checkOutItems(
         student: student,
-        item: choice.item,
-        unit: choice.unit,
+        units: [
+          for (final choice in choices) (item: choice.item, unit: choice.unit),
+        ],
       );
-      if (mounted) Navigator.of(context).pop(true);
+      if (!mounted) return;
+      if (addMore) {
+        setState(() {
+          _rememberCheckout(
+            choices.map((choice) => (item: choice.item, unit: choice.unit)),
+          );
+          _checkoutSummary =
+              '$_checkoutSummary '
+              'Choose more categories or select Done.';
+          _search.clear();
+          _category = '';
+        });
+      } else {
+        Navigator.of(context).pop(true);
+      }
+    } on PartialCheckoutException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _rememberCheckout(error.completed);
+        _error =
+            'The rest were not confirmed. ${_errorMessage(error.cause, 'Check active loans before trying again.')}';
+      });
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _saving = false;
         _error = _errorMessage(
           error,
-          'Could not check out this unit. Try again.',
+          'Could not verify the waitlist or complete checkout. Try again.',
         );
       });
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
+  }
+
+  void _rememberCheckout(Iterable<CheckoutUnit> completed) {
+    _completedCategories.addAll(
+      completed.map((choice) => lendingCategory(choice.item.category)),
+    );
+    final ids = completed.map((choice) => choice.unit.id).toList();
+    _selectedIds.removeAll(ids);
+    _checkoutSummary = 'Checked out ${ids.join(', ')}.';
   }
 
   List<_Choice> _eligible(
     List<Equipment> items,
     List<Reservation> reservations,
+    List<Loan> loans,
     StudentInfo student,
   ) {
     final now = DateTime.now();
-    final heldBy = {
-      for (final hold in reservations)
-        if (hold.status == ReservationStatus.pendingPickup &&
-            !hold.isExpiredAt(now))
-          hold.id: hold.studentUid,
+    final categories = {
+      for (final item in items) item.id: lendingCategory(item.category),
+    };
+    final alreadyBorrowing = {
+      ..._completedCategories,
+      for (final loan in loans)
+        if (loan.isActive && loan.studentUid == student.uid)
+          loan.category ?? categories[loan.equipmentId],
+    };
+    final held = reservations.where(
+      (hold) =>
+          hold.status == ReservationStatus.pendingPickup &&
+          !hold.isExpiredAt(now),
+    );
+    final heldBy = {for (final hold in held) hold.id: hold.studentUid};
+    final heldForBorrower = {
+      for (final hold in held)
+        if (hold.studentUid == student.uid)
+          (hold.category ?? categories[hold.equipmentId]): hold.id,
     };
     return [
       for (final item in items)
         for (final unit in item.units)
           if (unit.status == EquipmentStatus.available &&
-              (!heldBy.containsKey(unit.id) || heldBy[unit.id] == student.uid))
+              (!heldBy.containsKey(unit.id) ||
+                  heldBy[unit.id] == student.uid) &&
+              !alreadyBorrowing.contains(categories[item.id]) &&
+              (!heldForBorrower.containsKey(categories[item.id]) ||
+                  heldForBorrower[categories[item.id]] == unit.id))
             (item: item, unit: unit, onHold: heldBy[unit.id] == student.uid),
     ]..sort((a, b) {
       if (a.onHold != b.onHold) return a.onHold ? -1 : 1;
@@ -286,25 +412,36 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
       stream: _inventory,
       builder: (context, inventory) => StreamBuilder<List<Reservation>>(
         stream: _holds,
-        builder: (context, holds) {
-          final failed = inventory.hasError || holds.hasError;
-          final loading = !failed && (!inventory.hasData || !holds.hasData);
-          return _equipmentStep(
-            student,
-            failed || loading
-                ? []
-                : _eligible(inventory.data!, holds.data!, student),
-            loading: loading,
-            failed: failed,
-          );
-        },
+        builder: (context, holds) => StreamBuilder<List<Loan>>(
+          stream: _loans,
+          builder: (context, loans) {
+            final failed =
+                inventory.hasError || holds.hasError || loans.hasError;
+            final loading =
+                !failed &&
+                (!inventory.hasData || !holds.hasData || !loans.hasData);
+            return _equipmentStep(
+              student,
+              failed || loading
+                  ? []
+                  : _eligible(
+                      inventory.data!,
+                      holds.data!,
+                      loans.data!,
+                      student,
+                    ),
+              loading: loading,
+              failed: failed,
+            );
+          },
+        ),
       ),
     );
   }
 
   Widget _studentStep() => AlertDialog(
     scrollable: true,
-    title: const Text('Checkout: Find student'),
+    title: const StaffDialogTitle('Checkout: Find student'),
     content: SizedBox(
       width: 540,
       child: Column(
@@ -398,9 +535,10 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
                   unitIdStartsWith(choice.unit.id, query)),
         )
         .toList();
-    final selected = matches
-        .where((choice) => choice.unit.id == _selectedId)
-        .firstOrNull;
+    final selected = choices
+        .where((choice) => _selectedIds.contains(choice.unit.id))
+        .toList();
+    final stale = !loading && !failed && selected.length != _selectedIds.length;
     final now = DateTime.now();
     final dueAt = DateTime(now.year, now.month, now.day + 14, 23, 59);
     final dueDate = MaterialLocalizations.of(context).formatMediumDate(dueAt);
@@ -408,7 +546,10 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
       canPop: !_saving,
       child: AlertDialog(
         scrollable: true,
-        title: const Text('Checkout: Choose equipment'),
+        title: StaffDialogTitle(
+          'Checkout: Choose equipment',
+          closeEnabled: !_saving,
+        ),
         content: SizedBox(
           width: 600,
           child: Column(
@@ -416,9 +557,13 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text('Step 2 of 2 · ${student.name} · ID ${student.studentId}'),
+              if (_checkoutSummary case final summary?) ...[
+                const SizedBox(height: 8),
+                Text(summary),
+              ],
               const SizedBox(height: 12),
               _ScanButton(
-                label: 'Scan unit QR',
+                label: 'Scan unit QR or barcode',
                 onPressed: _saving || loading || failed
                     ? null
                     : () => _scanUnit(choices),
@@ -427,10 +572,7 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
               TextField(
                 controller: _search,
                 enabled: !_saving,
-                onChanged: (_) => setState(() {
-                  _error = null;
-                  _selectedId = null;
-                }),
+                onChanged: (_) => setState(() => _error = null),
                 decoration: const InputDecoration(
                   labelText: 'Search item name or unit ID',
                   prefixIcon: Icon(Icons.search),
@@ -455,7 +597,6 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
                     : (value) => setState(() {
                         _category = value ?? '';
                         _error = null;
-                        _selectedId = null;
                       }),
               ),
               const SizedBox(height: 12),
@@ -479,7 +620,7 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
                   count: matches.length,
                   row: (index) {
                     final choice = matches[index];
-                    final picked = choice.unit.id == _selectedId;
+                    final picked = _selectedIds.contains(choice.unit.id);
                     return ListTile(
                       title: Text(choice.item.name),
                       subtitle: Text(
@@ -488,30 +629,48 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
                       selected: picked,
                       trailing: Icon(
                         picked
-                            ? Icons.check_circle
-                            : Icons.radio_button_unchecked,
+                            ? Icons.check_box
+                            : Icons.check_box_outline_blank,
                       ),
                       onTap: _saving
                           ? null
                           : () {
                               FocusScope.of(context).unfocus();
-                              setState(() {
-                                _selectedId = choice.unit.id;
-                                _error = null;
-                              });
+                              setState(
+                                () => _select(choice, choices, toggle: true),
+                              );
                             },
                     );
                   },
                 ),
               ],
-              if (selected != null)
-                Text('Selected: ${selected.unit.id} · Return by $dueDate'),
-              if (!loading &&
-                  !failed &&
-                  _selectedId != null &&
-                  selected == null)
+              if (_selectedIds.isEmpty)
+                const Text('Select one unit per category.')
+              else ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Selected: ${_selectedIds.join(', ')} · Return by $dueDate',
+                ),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final id in _selectedIds)
+                      InputChip(
+                        label: Text(id),
+                        deleteButtonTooltipMessage: 'Remove $id from checkout',
+                        onDeleted: _saving
+                            ? null
+                            : () => setState(() {
+                                _selectedIds.remove(id);
+                                _error = null;
+                              }),
+                      ),
+                  ],
+                ),
+              ],
+              if (stale)
                 const _FlowError(
-                  'The selected unit is no longer available. Choose another unit.',
+                  'A selected unit is no longer available. Remove it to continue.',
                 ),
               if (_error != null) _FlowError(_error!),
             ],
@@ -519,15 +678,24 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
         ),
         actions: [
           TextButton(
-            onPressed: _saving ? null : () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            onPressed: _saving
+                ? null
+                : () => Navigator.of(context).pop(_checkoutSummary != null),
+            child: Text(_checkoutSummary == null ? 'Cancel' : 'Done'),
           ),
           TextButton(
             onPressed: _saving ? null : _changeStudent,
             child: const Text('Change student'),
           ),
+          if (selected.isNotEmpty && !stale)
+            TextButton(
+              onPressed: _saving
+                  ? null
+                  : () => _confirm(selected, addMore: true),
+              child: const Text('Check out and add more'),
+            ),
           FilledButton(
-            onPressed: selected == null || _saving
+            onPressed: selected.isEmpty || stale || _saving
                 ? null
                 : () => _confirm(selected),
             child: Text(_saving ? 'Checking out…' : 'Confirm checkout'),
@@ -597,7 +765,7 @@ class _ReturnPickerState extends State<_ReturnPicker> {
           .toList();
       return AlertDialog(
         scrollable: true,
-        title: const Text('Return equipment'),
+        title: const StaffDialogTitle('Return equipment'),
         content: SizedBox(
           width: 540,
           child: Column(
@@ -724,7 +892,10 @@ class _ReturnConfirmationState extends State<_ReturnConfirmation> {
     canPop: !_saving,
     child: AlertDialog(
       scrollable: true,
-      title: Text('Return ${widget.loan.unitId}?'),
+      title: StaffDialogTitle(
+        'Return ${widget.loan.unitId}?',
+        closeEnabled: !_saving,
+      ),
       content: SizedBox(
         width: 430,
         child: Column(

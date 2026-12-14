@@ -24,10 +24,18 @@ const _months = [
 String _formatDate(DateTime d) => '${_months[d.month - 1]} ${d.day}, ${d.year}';
 
 class CheckoutsScreen extends StatefulWidget {
-  const CheckoutsScreen({super.key, this.equipmentService, this.loanService});
+  const CheckoutsScreen({
+    super.key,
+    this.equipmentService,
+    this.loanService,
+    this.initialUnitId,
+    this.focusLoanId,
+  });
 
   final EquipmentService? equipmentService;
   final StaffLendingService? loanService;
+  final String? initialUnitId;
+  final String? focusLoanId;
 
   @override
   State<CheckoutsScreen> createState() => _CheckoutsScreenState();
@@ -45,7 +53,9 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
   // Created once so typing in the search box doesn't restart the stream.
   late final Stream<List<Loan>> _stream = _loans.watchActiveLoans();
 
-  final _searchController = TextEditingController();
+  late final _searchController = TextEditingController(
+    text: widget.initialUnitId,
+  );
   String _filter = _allLoans;
   int _page = 0;
 
@@ -122,6 +132,9 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
 
           final all = snapshot.data!;
           final filtered = _applyFilters(all);
+          final focusedLoan = filtered
+              .where((loan) => loan.id == widget.focusLoanId && loan.isActive)
+              .firstOrNull;
           final overdueCount = all.where((l) => l.isOverdue).length;
 
           final pageCount = filtered.isEmpty
@@ -169,9 +182,19 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
                       ),
                     ),
                     OutlinedButton.icon(
-                      onPressed: _quickReturn,
+                      onPressed: focusedLoan == null
+                          ? _quickReturn
+                          : () => showQuickReturnFlow(
+                              context: context,
+                              loans: _loans,
+                              initialLoan: focusedLoan,
+                            ),
                       icon: const Icon(Icons.assignment_return, size: 16),
-                      label: const Text('New Return'),
+                      label: Text(
+                        focusedLoan == null
+                            ? 'New Return'
+                            : 'Return ${focusedLoan.unitId}',
+                      ),
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
@@ -209,7 +232,11 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
                     ),
                   ),
                 const SizedBox(height: 10),
-                Row(
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 6,
                   children: [
                     Text(
                       'Showing ${pageItems.length} of ${filtered.length} loans',
@@ -218,24 +245,27 @@ class _CheckoutsScreenState extends State<CheckoutsScreen> {
                         fontSize: 12,
                       ),
                     ),
-                    const Spacer(),
-                    _PageButton(
-                      icon: Icons.chevron_left,
-                      onPressed: page > 0
-                          ? () => setState(() => _page = page - 1)
-                          : null,
-                    ),
-                    for (var i = 0; i < pageCount; i++)
-                      _PageButton(
-                        label: '${i + 1}',
-                        active: i == page,
-                        onPressed: () => setState(() => _page = i),
-                      ),
-                    _PageButton(
-                      icon: Icons.chevron_right,
-                      onPressed: page < pageCount - 1
-                          ? () => setState(() => _page = page + 1)
-                          : null,
+                    Wrap(
+                      children: [
+                        _PageButton(
+                          icon: Icons.chevron_left,
+                          onPressed: page > 0
+                              ? () => setState(() => _page = page - 1)
+                              : null,
+                        ),
+                        for (var i = 0; i < pageCount; i++)
+                          _PageButton(
+                            label: '${i + 1}',
+                            active: i == page,
+                            onPressed: () => setState(() => _page = i),
+                          ),
+                        _PageButton(
+                          icon: Icons.chevron_right,
+                          onPressed: page < pageCount - 1
+                              ? () => setState(() => _page = page + 1)
+                              : null,
+                        ),
+                      ],
                     ),
                   ],
                 ),

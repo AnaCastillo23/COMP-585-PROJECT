@@ -25,8 +25,53 @@ service cloud.firestore {
       return /databases/$(database)/documents/reservationSlots/$(unitId);
     }
 
-    function reservationKeyPath(uid, equipmentId) {
-      return /databases/$(database)/documents/studentReservationKeys/$(uid)/equipment/$(equipmentId);
+    function loanPath(loanId) {
+      return /databases/$(database)/documents/loans/$(loanId);
+    }
+
+    function lendingPath(uid, category) {
+      return /databases/$(database)/documents/studentLending/$(uid)/categories/$(category);
+    }
+
+    function passPath(passId) {
+      return /databases/$(database)/documents/waitlistPasses/$(passId);
+    }
+
+    function lendingReady() {
+      return get(/databases/$(database)/documents/lendingPolicy/config).data.version == 1;
+    }
+
+    function lendingCategory(label) {
+      return label == 'Audio' ? 'Audio Equipment'
+        : label == 'Lighting' ? 'Lighting Equipment' : label;
+    }
+
+    function itemCategory(equipmentId) {
+      return lendingCategory(get(/databases/$(database)/documents/equipment/$(equipmentId)).data.category);
+    }
+
+    function validCategory(category) {
+      return category in [
+        'Cameras', 'Camera Accessories', 'Accessory Kits', 'Audio Equipment',
+        'Lighting Equipment', 'Tripods', 'Green/Black Screens', 'Adapters',
+        'Sewing/Fiber Crafts', 'Virtual Reality', 'Stabilizers', 'Computers'
+      ];
+    }
+
+    function claimedCategory(uid, category, kind, targetId) {
+      let lock = getAfter(lendingPath(uid, category)).data;
+      return lock.kind == kind && lock.targetId == targetId
+        && lock.changedAt == request.time;
+    }
+
+    function activePass(category, passId) {
+      let pass = getAfter(passPath(passId)).data;
+      return pass.category == category && pass.revokedAt == null;
+    }
+
+    function hasQueuePass(uid, category, passId) {
+      let lock = getAfter(lendingPath(uid, category)).data;
+      return lock.kind == 'queue' && lock.targetId == passId;
     }
 
     function waitlistPath(equipmentId, uid) {
@@ -38,23 +83,19 @@ service cloud.firestore {
       return /databases/$(database)/documents/waitlistQueues/$(equipmentId)/positions/$(ticketId);
     }
 
-    function keyIsLive(key) {
-      return key.createdAt + duration.value(24, 'h') > request.time
-        && exists(slotPath(key.unitId))
-        && get(slotPath(key.unitId)).data.createdAt == key.createdAt;
+    function holdIsLive(lock) {
+      let slot = get(slotPath(lock.targetId));
+      return lock.changedAt + duration.value(24, 'h') > request.time
+        && slot != null && slot.data.createdAt == lock.changedAt;
     }
 
-    function hasActiveReservation(equipmentId, uid) {
-      let key = reservationKeyPath(uid, equipmentId);
-      return exists(key) && keyIsLive(get(key).data);
-    }
-
-    function canCheckOutHold(unitId, studentUid) {
+    function canCheckOutHold(unitId, studentUid, category) {
       let path = holdPath(unitId);
-      return !exists(path)
+      let hold = get(path);
+      return hold == null
         || ((!existsAfter(path) && !existsAfter(slotPath(unitId)))
-          && (get(path).data.studentUid == studentUid
-            || get(path).data.createdAt + duration.value(24, 'h') <= request.time));
+          && (hold.data.createdAt + duration.value(24, 'h') <= request.time
+            || (hold.data.studentUid == studentUid && hold.data.category == category)));
     }
 
     // One doc per student ID. Create-only, so an ID can never be reassigned.
@@ -112,6 +153,33 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Personal dismissal preferences, not access to the underlying rental.
+    match /users/{userId}/notificationDismissals/{entryId} {
+      function isOwner() {
+        return isSignedIn() && request.auth.uid == userId;
+      }
+
+      function validCursor() {
+        let next = request.resource.data;
+        return next.keys().hasOnly(['through']) && next.through is timestamp
+          && next.through <= request.time;
+      }
+
+      function validDismissal() {
+        let next = request.resource.data;
+        return entryId.matches('event_[A-Za-z0-9_-]{1,512}')
+          && next.keys().hasOnly(['dismissed']) && next.dismissed == true;
+      }
+
+      allow read: if isOwner();
+      allow create: if isOwner() &&
+        ((entryId == 'clearAll' && validCursor()) || validDismissal());
+      allow update: if isOwner() &&
+        ((entryId == 'clearAll' && validCursor()
+          && request.resource.data.through >= resource.data.through) || validDismissal());
+      allow delete: if false;
+    }
+
     match /equipment/{typeId} {
       allow read: if isSignedIn();
       allow create, update: if isStaff()
@@ -147,16 +215,25 @@ service cloud.firestore {
         || (isSignedIn() && resource.data.studentUid == request.auth.uid);
 
       // Created in the same write that marks the unit unavailable.
-      allow create: if isStaff()
-        && request.resource.data.returnedAt == null
-        && request.resource.data.checkedOutAt == request.time
-        && get(/databases/$(database)/documents/equipmentUnits/$(request.resource.data.unitId)).data.status == 'available'
-        && canCheckOutHold(request.resource.data.unitId, request.resource.data.studentUid)
-        && getAfter(/databases/$(database)/documents/equipmentUnits/$(request.resource.data.unitId)).data.status == 'unavailable';
+      function validCheckout() {
+        let loan = request.resource.data;
+        let unitPath = /databases/$(database)/documents/equipmentUnits/$(loan.unitId);
+        let unit = get(unitPath).data;
+        return loan.returnedAt == null
+          && loan.checkedOutAt == request.time
+          && unit.status == 'available' && unit.equipmentId == loan.equipmentId
+          && loan.category == itemCategory(unit.equipmentId)
+          && claimedCategory(loan.studentUid, loan.category, 'loan', loanId)
+          && canCheckOutHold(loan.unitId, loan.studentUid, loan.category)
+          && getAfter(unitPath).data.status == 'unavailable';
+      }
+
+      allow create: if isStaff() && validCheckout();
 
       // The only allowed change: stamping returnedAt on an open loan.
       allow update: if isStaff()
         && resource.data.returnedAt == null
+        && request.resource.data.returnedAt == request.time
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['returnedAt']);
 
       allow delete: if false;
@@ -182,10 +259,9 @@ service cloud.firestore {
       function validHold() {
         let hold = request.resource.data;
         let unit = get(/databases/$(database)/documents/equipmentUnits/$(unitId)).data;
-        let key = getAfter(reservationKeyPath(hold.studentUid, hold.equipmentId)).data;
         let slot = getAfter(slotPath(unitId)).data;
         return hold.keys().hasOnly(
-             ['studentUid', 'equipmentId', 'equipmentName', 'unitId', 'createdAt'])
+             ['studentUid', 'equipmentId', 'equipmentName', 'category', 'unitId', 'createdAt'])
           && hold.studentUid is string
           && hold.equipmentId is string
           && hold.unitId == unitId
@@ -193,28 +269,41 @@ service cloud.firestore {
           && unit.status == 'available'
           && unit.equipmentId == hold.equipmentId
           && hold.equipmentName == get(/databases/$(database)/documents/equipment/$(hold.equipmentId)).data.name
+          && hold.category == itemCategory(hold.equipmentId)
           && slot.equipmentId == hold.equipmentId && slot.createdAt == request.time
-          && key.unitId == unitId && key.createdAt == request.time
-          && !existsAfter(waitlistPath(hold.equipmentId, hold.studentUid))
+          && claimedCategory(hold.studentUid, hold.category, 'hold', unitId)
           && (resource == null
             || resource.data.createdAt + duration.value(24, 'h') <= request.time);
       }
 
       function staffOfferingPickup() {
         let hold = request.resource.data;
+        let entry = get(waitlistPath(hold.equipmentId, hold.studentUid)).data;
+        let lock = get(lendingPath(hold.studentUid, hold.category)).data;
         return isStaff() && isStudent(hold.studentUid)
-          && get(waitlistPath(hold.equipmentId, hold.studentUid)).data.studentRefId == hold.studentUid;
+          && entry.studentRefId == hold.studentUid && entry.category == hold.category
+          && lock.kind == 'queue' && lock.targetId == entry.passId
+          && get(passPath(entry.passId)).data.revokedAt == null;
+      }
+
+      function studentCanReserve() {
+        let hold = request.resource.data;
+        let borrower = request.auth.uid;
+        let entry = get(waitlistPath(hold.equipmentId, borrower));
+        let lock = get(lendingPath(borrower, hold.category));
+        return hold.studentUid == borrower && isStudent(borrower)
+          && (entry == null || lock == null || lock.data.kind != 'queue'
+            || entry.data.passId != lock.data.targetId);
       }
 
       allow create, update: if isSignedIn()
-        && ((request.resource.data.studentUid == request.auth.uid
-              && isStudent(request.auth.uid)) || staffOfferingPickup())
+        && (studentCanReserve() || staffOfferingPickup())
         && validHold();
 
       // Staff checkout and inventory cleanup remove both docs together.
-      allow delete: if isStaff()
-        || (isSignedIn() && resource.data.studentUid == request.auth.uid
-          && !existsAfter(slotPath(unitId)));
+      allow delete: if (isStaff()
+        || (isSignedIn() && resource.data.studentUid == request.auth.uid))
+        && !existsAfter(slotPath(unitId));
     }
 
     // Signed-in catalog readers only see the anonymous unit availability.
@@ -226,28 +315,64 @@ service cloud.firestore {
         && (getAfter(holdPath(unitId)).data.studentUid == request.auth.uid || isStaff())
         && getAfter(holdPath(unitId)).data.equipmentId == request.resource.data.equipmentId
         && getAfter(holdPath(unitId)).data.createdAt == request.time;
-      allow delete: if isStaff() || (isSignedIn()
-        && get(holdPath(unitId)).data.studentUid == request.auth.uid
-        && !existsAfter(holdPath(unitId)));
+      allow delete: if (isStaff() || (isSignedIn()
+        && get(holdPath(unitId)).data.studentUid == request.auth.uid))
+        && !existsAfter(holdPath(unitId));
     }
 
-    // One live hold per student per equipment type, including simultaneous
-    // requests from multiple devices. A consumed/expired pointer is reusable.
-    match /studentReservationKeys/{uid}/equipment/{equipmentId} {
-      function priorHoldStillActive() {
-        return resource != null && keyIsLive(resource.data);
+    match /lendingPolicy/config {
+      allow get: if isSignedIn();
+      // Admin migration/seed only. No app client can enable the policy.
+      allow write: if false;
+    }
+
+    // One shared write target serializes every new reservation and checkout
+    // for this student/category, regardless of nominal model or device.
+    match /studentLending/{uid}/categories/{category} {
+      function canReplace(next) {
+        let prior = resource == null ? null : resource.data;
+        return prior == null
+          || (prior.kind == 'loan' && get(loanPath(prior.targetId)).data.returnedAt != null)
+          || (prior.kind == 'hold' && (!holdIsLive(prior) || (next.kind == 'loan'
+            && getAfter(loanPath(next.targetId)).data.unitId == prior.targetId)))
+          || (prior.kind == 'queue'
+            && getAfter(passPath(prior.targetId)).data.revokedAt is timestamp);
       }
 
-      allow get: if isStaff() || (isSignedIn() && request.auth.uid == uid);
+      function matchesNewHold(unitId) {
+        let hold = getAfter(holdPath(unitId)).data;
+        return hold.studentUid == uid && hold.category == category
+          && hold.createdAt == request.time;
+      }
+
+      function matchesNewLoan(loanId) {
+        let loan = getAfter(loanPath(loanId)).data;
+        return loan.studentUid == uid && loan.category == category
+          && loan.checkedOutAt == request.time && loan.returnedAt == null;
+      }
+
+      function matchesNewPass(passId) {
+        let pass = getAfter(passPath(passId)).data;
+        return pass.category == category && pass.createdAt == request.time
+          && pass.revokedAt == null;
+      }
+
+      function validLock() {
+        let next = request.resource.data;
+        return next.keys().hasOnly(['kind', 'targetId', 'changedAt'])
+          && next.targetId is string && next.changedAt == request.time
+          && canReplace(next)
+          && ((next.kind == 'hold' && matchesNewHold(next.targetId))
+            || (next.kind == 'loan' && isStaff() && matchesNewLoan(next.targetId))
+            || (next.kind == 'queue' && matchesNewPass(next.targetId)));
+      }
+
+      allow read: if isStaff() || (isSignedIn() && request.auth.uid == uid);
       allow create, update: if isSignedIn() && (request.auth.uid == uid || isStaff())
-        && request.resource.data.keys().hasOnly(['unitId', 'createdAt'])
-        && request.resource.data.unitId is string
-        && request.resource.data.createdAt == request.time
-        && getAfter(holdPath(request.resource.data.unitId)).data.studentUid == uid
-        && getAfter(holdPath(request.resource.data.unitId)).data.equipmentId == equipmentId
-        && getAfter(holdPath(request.resource.data.unitId)).data.createdAt == request.time
-        && !priorHoldStillActive();
+        && lendingReady() && isStudent(uid) && validCategory(category) && validLock();
+      allow delete: if false;
     }
+
     match /waitlist/{entryId} {
       allow get: if isStaff()
         || (isSignedIn() && (resource == null || resource.data.studentRefId == request.auth.uid));
@@ -256,44 +381,83 @@ service cloud.firestore {
 
       function validEntry() {
         let entry = request.resource.data;
+        let ticket = getAfter(queueTicketPath(entry.equipmentId, entry.ticketId)).data;
         return entry.keys().hasOnly([
-            'equipmentId', 'equipmentName', 'studentRefId', 'ticketId', 'createdAt'
+            'equipmentId', 'equipmentName', 'studentRefId', 'ticketId', 'createdAt',
+            'category', 'passId'
           ])
           && entry.equipmentId is string
           && entry.studentRefId is string
           && entry.ticketId.matches('[A-Za-z0-9]{20}')
+          && entry.passId.matches('[A-Za-z0-9]{20}')
           && entryId == entry.equipmentId + '_' + entry.studentRefId
           && entry.createdAt == request.time
           && entry.equipmentName == get(/databases/$(database)/documents/equipment/$(entry.equipmentId)).data.name
+          && entry.category == itemCategory(entry.equipmentId)
+          && validCategory(entry.category)
           && isStudent(entry.studentRefId)
-          && !hasActiveReservation(entry.equipmentId, entry.studentRefId)
-          && getAfter(queueTicketPath(entry.equipmentId, entry.ticketId)).data.createdAt == request.time;
+          && hasQueuePass(entry.studentRefId, entry.category, entry.passId)
+          && activePass(entry.category, entry.passId)
+          && ticket.createdAt == request.time && ticket.passId == entry.passId;
       }
 
-      allow create: if isSignedIn()
+      function canRejoin() {
+        return resource == null || (
+          resource.data.studentRefId == request.resource.data.studentRefId
+          && get(passPath(resource.data.passId)).data.revokedAt is timestamp
+          && !existsAfter(queueTicketPath(resource.data.equipmentId, resource.data.ticketId))
+        );
+      }
+
+      allow create, update: if isSignedIn()
         && (request.resource.data.studentRefId == request.auth.uid || isStaff())
-        && validEntry();
-      allow update: if false;
+        && lendingReady() && validEntry() && canRejoin();
       allow delete: if isSignedIn()
         && (resource.data.studentRefId == request.auth.uid || isStaff())
         && (!('ticketId' in resource.data)
             || !existsAfter(queueTicketPath(resource.data.equipmentId, resource.data.ticketId)));
     }
 
-    // Anonymous queue metadata. Only membership counts are used by students.
+    // No student IDs or UIDs are stored in the public queue metadata.
+    // A revoked pass is never reactivated, so expired or canceled holds
+    // cannot restore the old queue positions.
+    match /waitlistPasses/{passId} {
+      function ownerCanRevoke() {
+        let category = resource.data.category;
+        let prior = get(lendingPath(request.auth.uid, category)).data;
+        let next = getAfter(lendingPath(request.auth.uid, category)).data;
+        return prior.kind == 'queue' && prior.targetId == passId
+          && next.kind in ['hold', 'loan'] && next.changedAt == request.time;
+      }
+
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && lendingReady()
+        && request.resource.data.keys().hasOnly(['category', 'createdAt', 'revokedAt'])
+        && request.resource.data.createdAt == request.time && request.resource.data.revokedAt == null
+        && passId.matches('[A-Za-z0-9]{20}') && validCategory(request.resource.data.category)
+        && (isStaff() || claimedCategory(request.auth.uid, request.resource.data.category, 'queue', passId));
+      allow update: if isSignedIn() && (isStaff() || ownerCanRevoke())
+        && resource.data.revokedAt == null && request.resource.data.revokedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revokedAt']);
+      allow delete: if false;
+    }
+
     match /waitlistQueues/{equipmentId}/positions/{ticketId} {
       allow read: if isSignedIn();
       allow create: if isSignedIn()
-        && request.resource.data.keys().hasOnly(['createdAt'])
+        && request.resource.data.keys().hasOnly(['createdAt', 'passId'])
         && request.resource.data.createdAt == request.time
+        && activePass(itemCategory(equipmentId), request.resource.data.passId)
         && (isStaff() || (
           getAfter(waitlistPath(equipmentId, request.auth.uid)).data.ticketId == ticketId
           && getAfter(waitlistPath(equipmentId, request.auth.uid)).data.createdAt == request.time
+          && getAfter(waitlistPath(equipmentId, request.auth.uid)).data.passId == request.resource.data.passId
         ));
       allow update: if false;
       allow delete: if isStaff() || (isSignedIn()
         && get(waitlistPath(equipmentId, request.auth.uid)).data.ticketId == ticketId
-        && !existsAfter(waitlistPath(equipmentId, request.auth.uid)));
+        && (!existsAfter(waitlistPath(equipmentId, request.auth.uid))
+          || getAfter(waitlistPath(equipmentId, request.auth.uid)).data.ticketId != ticketId));
     }
 
     match /equipmentGuides/{equipmentId} {

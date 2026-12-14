@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import '../models/loan.dart';
+import '../models/rental_focus.dart';
 import '../models/reservation.dart';
 import '../models/user_role.dart';
 
@@ -12,12 +14,37 @@ class LendingUpdate {
     required this.title,
     required this.message,
     required this.at,
+    this.unitId,
+    this.loanId,
   });
 
   final LendingUpdateKind kind;
   final String title;
   final String message;
   final DateTime at;
+  final String? unitId;
+  final String? loanId;
+
+  // A new hold on the same unit, or an overdue notice after a due-soon
+  // notice, is a new event and should not inherit the older dismissal.
+  String get dismissalKey {
+    final payload = jsonEncode([
+      kind.name,
+      loanId ?? unitId ?? title,
+      at.microsecondsSinceEpoch,
+    ]);
+    return 'event_${base64Url.encode(utf8.encode(payload)).replaceAll('=', '')}';
+  }
+
+  RentalFocus? get studentRentalFocus {
+    final (entryKind, id) = switch (kind) {
+      LendingUpdateKind.pendingPickup => (RentalEntryKind.pickup, unitId),
+      LendingUpdateKind.dueSoon ||
+      LendingUpdateKind.overdue ||
+      LendingUpdateKind.returned => (RentalEntryKind.loan, loanId),
+    };
+    return id == null || id.isEmpty ? null : (kind: entryKind, id: id);
+  }
 
   int ageInHours(DateTime now) => now.difference(at).inHours.clamp(0, 87600);
 
@@ -28,6 +55,22 @@ class LendingUpdate {
     if (hours < 24) return '$hours hours ago';
     final days = hours ~/ 24;
     return days == 1 ? '1 day ago' : '$days days ago';
+  }
+}
+
+class LendingNotificationDismissals {
+  const LendingNotificationDismissals({
+    this.clearedThrough,
+    this.keys = const {},
+  });
+
+  final DateTime? clearedThrough;
+  final Set<String> keys;
+
+  bool hides(LendingUpdate update) {
+    final cutoff = clearedThrough;
+    return (cutoff != null && !update.at.isAfter(cutoff)) ||
+        keys.contains(update.dismissalKey);
   }
 }
 
@@ -58,6 +101,7 @@ List<LendingUpdate> buildLendingUpdates({
           message:
               '${hold.equipmentName} · ${hold.id}. Pickup by ${date(hold.pickupDeadline)}.',
           at: hold.reservedAt,
+          unitId: hold.id,
         ),
   ];
   for (final loan in loans) {
@@ -69,6 +113,8 @@ List<LendingUpdate> buildLendingUpdates({
             title: 'Rental returned',
             message: '${loan.equipmentName} · ${loan.unitId} was returned.',
             at: returned,
+            unitId: loan.unitId,
+            loanId: loan.id,
           ),
         );
       }
@@ -89,6 +135,8 @@ List<LendingUpdate> buildLendingUpdates({
           at: transition.isBefore(loan.checkedOutAt)
               ? loan.checkedOutAt
               : transition,
+          unitId: loan.unitId,
+          loanId: loan.id,
         ),
       );
     }

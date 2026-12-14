@@ -13,6 +13,7 @@ import '../../services/firestore_reservation_service.dart';
 import '../../services/reservation_service.dart';
 import '../../widgets/equipment_product_details.dart';
 import '../../widgets/lending_qr.dart';
+import '../../widgets/staff_dialog_title.dart';
 import 'equipment_form_dialog.dart';
 
 (Color, Color) _statusColors(EquipmentStatus status) => switch (status) {
@@ -63,12 +64,13 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
   bool _loansLoaded = false;
   bool _loansFailed = false;
   bool _offeringPickup = false;
+  bool _removingFromWaitlist = false;
   String? _loanSignature;
 
   String get _id => widget.equipment.id;
 
   Future<void> _offerNextPickup() async {
-    if (_offeringPickup) return;
+    if (_offeringPickup || _removingFromWaitlist) return;
     setState(() => _offeringPickup = true);
     try {
       final hold = await FirestoreReservationService.shared.offerNextPickup(
@@ -171,7 +173,7 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Delete ${_item.name}?'),
+        title: StaffDialogTitle('Delete ${_item.name}?'),
         content: const Text(
           'This removes the item and all of its units. This cannot be undone.',
         ),
@@ -221,14 +223,39 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
   }
 
   Future<void> _removeFromWaitlist(StudentRef student) async {
+    if (_removingFromWaitlist || _offeringPickup) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const StaffDialogTitle('Remove from waitlist?'),
+        content: Text(
+          'Remove ${student.name} from the waitlist for ${_item.name}? '
+          'The students behind them will move up.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Keep position'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Remove from waitlist'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() => _removingFromWaitlist = true);
     try {
       await _detail.removeFromWaitlist(_id, student.id);
-    } catch (e) {
-      if (!mounted) return;
-      _message('Could not remove from waitlist: $e');
-      return;
+      await _loadGuideAndWaitlist();
+      if (mounted) _message('${student.name} removed from the waitlist');
+    } catch (_) {
+      if (mounted) _message('Could not remove from waitlist. Try again.');
+    } finally {
+      if (mounted) setState(() => _removingFromWaitlist = false);
     }
-    await _loadGuideAndWaitlist();
   }
 
   Future<void> _saveGuide(EquipmentGuide guide) async {
@@ -323,7 +350,9 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
-                    onPressed: _offeringPickup ? null : _offerNextPickup,
+                    onPressed: _offeringPickup || _removingFromWaitlist
+                        ? null
+                        : _offerNextPickup,
                     icon: const Icon(Icons.event_available_outlined),
                     label: Text(
                       _offeringPickup ? 'Offering…' : 'Offer next pickup',
@@ -376,7 +405,9 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
                           tooltip: 'Remove from waitlist',
                           visualDensity: VisualDensity.compact,
                           icon: const Icon(Icons.close, size: 18),
-                          onPressed: () => _removeFromWaitlist(_waitlist[i]),
+                          onPressed: _offeringPickup || _removingFromWaitlist
+                              ? null
+                              : () => _removeFromWaitlist(_waitlist[i]),
                         ),
                       ],
                     ),
@@ -766,7 +797,7 @@ class _AddToWaitlistDialogState extends State<_AddToWaitlistDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add to waitlist'),
+      title: const StaffDialogTitle('Add to waitlist'),
       content: SizedBox(
         width: 400,
         child: Column(
@@ -857,7 +888,7 @@ class _TextDialogState extends State<_TextDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text(widget.title),
+      title: StaffDialogTitle(widget.title),
       content: SizedBox(
         width: 480,
         child: TextField(

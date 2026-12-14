@@ -10,10 +10,12 @@ class WaitlistReadyPanel extends StatefulWidget {
     super.key,
     required this.watch,
     required this.offerNext,
+    this.studentName,
   });
 
   final Stream<List<ReadyWaitlistPickup>> Function() watch;
-  final Future<Reservation> Function(String equipmentId) offerNext;
+  final Future<Reservation> Function(ReadyWaitlistPickup pickup) offerNext;
+  final Future<String?> Function(String uid)? studentName;
 
   @override
   State<WaitlistReadyPanel> createState() => _WaitlistReadyPanelState();
@@ -28,7 +30,7 @@ class _WaitlistReadyPanelState extends State<WaitlistReadyPanel> {
     if (_offering.contains(id)) return;
     setState(() => _offering.add(id));
     try {
-      final hold = await widget.offerNext(id);
+      final hold = await widget.offerNext(pickup);
       if (!mounted) return;
       _message(
         'Pickup offered for ${hold.equipmentName}. '
@@ -119,6 +121,9 @@ class _WaitlistReadyPanelState extends State<WaitlistReadyPanel> {
           '${pickup.availableUnits} available · ${pickup.waitingStudents} waiting',
           style: TextStyle(color: AppPalette.of(context).muted),
         ),
+        if (pickup.nextStudentUid case final uid?)
+          if (widget.studentName case final load?)
+            _NextStudentLabel(key: ValueKey(uid), uid: uid, load: load),
       ],
     );
     final offer = FilledButton(
@@ -144,4 +149,29 @@ class _WaitlistReadyPanelState extends State<WaitlistReadyPanel> {
       },
     );
   }
+}
+
+class _NextStudentLabel extends StatefulWidget {
+  const _NextStudentLabel({super.key, required this.uid, required this.load});
+
+  final String uid;
+  final Future<String?> Function(String uid) load;
+
+  @override
+  State<_NextStudentLabel> createState() => _NextStudentLabelState();
+}
+
+class _NextStudentLabelState extends State<_NextStudentLabel> {
+  late final _name = widget.load(widget.uid);
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String?>(
+    future: _name,
+    builder: (context, snapshot) {
+      final name = snapshot.data;
+      return name == null || name.trim().isEmpty
+          ? const SizedBox.shrink()
+          : Text('Next in line: $name');
+    },
+  );
 }
