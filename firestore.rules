@@ -29,8 +29,13 @@ service cloud.firestore {
       return /databases/$(database)/documents/loans/$(loanId);
     }
 
+    function categoryKey(label) {
+      return label.replace('/', '-');
+    }
+
     function lendingPath(uid, category) {
-      return /databases/$(database)/documents/studentLending/$(uid)/categories/$(category);
+      let key = categoryKey(category);
+      return /databases/$(database)/documents/studentLending/$(uid)/categories/$(key);
     }
 
     function passPath(passId) {
@@ -328,7 +333,11 @@ service cloud.firestore {
 
     // One shared write target serializes every new reservation and checkout
     // for this student/category, regardless of nominal model or device.
-    match /studentLending/{uid}/categories/{category} {
+    match /studentLending/{uid}/categories/{key} {
+      function matchesCategory(label) {
+        return validCategory(label) && categoryKey(label) == key;
+      }
+
       function canReplace(next) {
         let prior = resource == null ? null : resource.data;
         return prior == null
@@ -341,19 +350,19 @@ service cloud.firestore {
 
       function matchesNewHold(unitId) {
         let hold = getAfter(holdPath(unitId)).data;
-        return hold.studentUid == uid && hold.category == category
+        return hold.studentUid == uid && matchesCategory(hold.category)
           && hold.createdAt == request.time;
       }
 
       function matchesNewLoan(loanId) {
         let loan = getAfter(loanPath(loanId)).data;
-        return loan.studentUid == uid && loan.category == category
+        return loan.studentUid == uid && matchesCategory(loan.category)
           && loan.checkedOutAt == request.time && loan.returnedAt == null;
       }
 
       function matchesNewPass(passId) {
         let pass = getAfter(passPath(passId)).data;
-        return pass.category == category && pass.createdAt == request.time
+        return matchesCategory(pass.category) && pass.createdAt == request.time
           && pass.revokedAt == null;
       }
 
@@ -369,7 +378,7 @@ service cloud.firestore {
 
       allow read: if isStaff() || (isSignedIn() && request.auth.uid == uid);
       allow create, update: if isSignedIn() && (request.auth.uid == uid || isStaff())
-        && lendingReady() && isStudent(uid) && validCategory(category) && validLock();
+        && lendingReady() && isStudent(uid) && validLock();
       allow delete: if false;
     }
 
