@@ -48,7 +48,7 @@ class ProfileScreen extends StatelessWidget {
       padding: const EdgeInsets.all(24),
       children: [
         Align(
-          alignment: Alignment.topLeft,
+          alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 680),
             child: Column(
