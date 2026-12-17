@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'reservation_service.dart';
 
 typedef CategoryAccess = ({
+  String category,
   DocumentReference<Map<String, dynamic>> lock,
   String? passId,
 });
@@ -70,7 +71,8 @@ class CategoryLendingStore {
     bool studentFacing = false,
     bool readQueuePass = true,
   }) async {
-    final lock = locks(uid).doc(category);
+    // Only the lock ID must be path-safe. Records retain the catalog label.
+    final lock = locks(uid).doc(category.replaceAll('/', '-'));
     final state = (await read(lock)).data();
     final borrower = studentFacing
         ? 'You already have'
@@ -111,7 +113,7 @@ class CategoryLendingStore {
           }
       }
     }
-    return (lock: lock, passId: passId);
+    return (category: category, lock: lock, passId: passId);
   }
 
   void writeClaim(
@@ -134,7 +136,7 @@ class CategoryLendingStore {
     if (access.passId case final passId?) return passId;
     final pass = passes.doc();
     tx.set(pass, {
-      'category': access.lock.id,
+      'category': access.category,
       'createdAt': FieldValue.serverTimestamp(),
       'revokedAt': null,
     });

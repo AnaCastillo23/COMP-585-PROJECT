@@ -52,7 +52,7 @@ export async function migrateLendingCategories(db, { apply = false } = {}) {
     const issue = (row, reason) => diagnostics.push(`${row.ref.path}: ${reason}`);
     const stage = (ref, data, merge = false) => writes.set(ref.path, { ref, data, merge });
     const groupLock = (uid, category) => db.collection('studentLending').doc(uid)
-      .collection('categories').doc(category);
+      .collection('categories').doc(category.replaceAll('/', '-'));
 
     const claim = (row, kind, targetId, data, timestamp) => {
       const category = groupByModel.get(data.equipmentId);

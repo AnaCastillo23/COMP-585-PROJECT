@@ -337,7 +337,7 @@ class LoanService implements StaffLendingService {
         'studentName': student.name,
         'equipmentId': item.id,
         'equipmentName': item.name,
-        'category': access.lock.id,
+        'category': access.category,
         'unitId': unit.id,
         'checkedOutAt': FieldValue.serverTimestamp(),
         'dueAt': Timestamp.fromDate(dueAt),

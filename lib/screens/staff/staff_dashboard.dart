@@ -171,36 +171,12 @@ class _StatsRowState extends State<_StatsRow> {
 
                 final checkedOut = loanSnap.data?.length ?? 0;
 
-                return Wrap(
-                  spacing: 14,
-                  runSpacing: 14,
-                  children: [
-                    _StaffStat(
-                      label: 'Total assets',
-                      value: '$total',
-                      icon: Icons.inventory_2_outlined,
-                    ),
-                    _StaffStat(
-                      label: 'Available',
-                      value: '$available',
-                      icon: Icons.check_circle_outline,
-                    ),
-                    _StaffStat(
-                      label: 'Checked out',
-                      value: '$checkedOut',
-                      icon: Icons.logout_outlined,
-                    ),
-                    _StaffStat(
-                      label: 'Reserved',
-                      value: '$reserved',
-                      icon: Icons.event_outlined,
-                    ),
-                    _StaffStat(
-                      label: 'In Maintenance',
-                      value: '$maintenance',
-                      icon: Icons.build_outlined,
-                    ),
-                  ],
+                return StaffDashboardStats(
+                  total: total,
+                  available: available,
+                  checkedOut: checkedOut,
+                  reserved: reserved,
+                  maintenance: maintenance,
                 );
               },
             );
@@ -211,13 +187,84 @@ class _StatsRowState extends State<_StatsRow> {
   }
 }
 
+class StaffDashboardStats extends StatelessWidget {
+  const StaffDashboardStats({
+    super.key,
+    required this.total,
+    required this.available,
+    required this.checkedOut,
+    required this.reserved,
+    required this.maintenance,
+  });
+
+  final int total;
+  final int available;
+  final int checkedOut;
+  final int reserved;
+  final int maintenance;
+
+  @override
+  Widget build(BuildContext context) {
+    const gap = 12.0;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final compact = width < 5 * 190 + 4 * 14;
+        Widget card(String label, int count, IconData icon) => _StaffStat(
+          label: label,
+          value: '$count',
+          icon: icon,
+          compact: compact,
+        );
+        final cards = [
+          card('Total assets', total, Icons.inventory_2_outlined),
+          card('Available', available, Icons.check_circle_outline),
+          card('Checked out', checkedOut, Icons.logout_outlined),
+          card('Reserved', reserved, Icons.event_outlined),
+          card('In Maintenance', maintenance, Icons.build_outlined),
+        ];
+        if (!compact) {
+          return IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 14,
+              children: [
+                for (final card in cards) SizedBox(width: 190, child: card),
+              ],
+            ),
+          );
+        }
+        final single =
+            width < 260 || MediaQuery.textScalerOf(context).scale(14) > 21;
+        Widget pair(int index) => IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: gap,
+            children: [
+              Expanded(child: cards[index]),
+              Expanded(child: cards[index + 1]),
+            ],
+          ),
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: gap,
+          children: single ? cards : [cards.first, pair(1), pair(3)],
+        );
+      },
+    );
+  }
+}
+
 class _StaffStat extends StatelessWidget {
   const _StaffStat({
+    required this.compact,
     required this.label,
     required this.value,
     required this.icon,
   });
 
+  final bool compact;
   final String label;
   final String value;
   final IconData icon;
@@ -225,8 +272,7 @@ class _StaffStat extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 190,
-      padding: const EdgeInsets.all(18),
+      padding: EdgeInsets.all(compact ? 12 : 18),
       decoration: BoxDecoration(
         color: AppPalette.of(context).surface,
         borderRadius: BorderRadius.circular(12),
@@ -235,12 +281,31 @@ class _StaffStat extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: AppPalette.of(context).accent),
-          const SizedBox(height: 16),
-          Text(
-            value,
-            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700),
-          ),
+          if (!compact) ...[
+            Icon(icon, color: AppPalette.of(context).accent),
+            const SizedBox(height: 16),
+          ],
+          if (compact)
+            Row(
+              children: [
+                Icon(icon, color: AppPalette.of(context).accent, size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    value,
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            )
+          else
+            Text(
+              value,
+              style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700),
+            ),
           Text(label, style: TextStyle(color: AppPalette.of(context).muted)),
         ],
       ),
